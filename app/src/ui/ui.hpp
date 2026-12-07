@@ -175,9 +175,9 @@ private:
   void count(Panel panel, bool body);
   void ensure_dock_layout(unsigned int dockspace_id, bool scripted);
   bool has_any_input_errors(const EditModel &model);
-  PrimaryRunControl compute_primary_run_control(
-      bool data_loading, const EditModel &model,
-      const RunController &controller);
+  PrimaryRunControl
+  compute_primary_run_control(bool data_loading, const EditModel &model,
+                              const RunController &controller);
   void trigger_primary_run(bool data_loading, EditModel &model,
                            RunController &controller);
   void draw_menu_bar(bool data_loading, EditModel &model,
@@ -193,9 +193,8 @@ private:
                         RunController &controller, FileModel &files,
                         const AppSettings &settings);
   void request_dirty_action(PendingDirtyAction action,
-                            const std::filesystem::path &path,
-                            EditModel &model, FileModel &files,
-                            RunController &controller);
+                            const std::filesystem::path &path, EditModel &model,
+                            FileModel &files, RunController &controller);
   void trigger_open(const FileModel &files);
   void trigger_save(FileModel &files, EditModel &model);
   void trigger_save_as(const FileModel &files, const EditModel &model);

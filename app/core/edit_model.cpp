@@ -190,6 +190,9 @@ NumberRead read_double(std::string_view text, double &out)
   }
   if(!in.eof())
   {
+    const int next = in.peek();
+    if(next == 'e' || next == 'E' || next == '.' || next == '+' || next == '-')
+      return refuse("is not a number.");
     in >> std::ws;
     if(!in.eof())
       return refuse("has trailing characters after the number.");
@@ -267,9 +270,9 @@ void NumberBoxes::sync(std::uint64_t generation)
 
 bool NumberBoxes::any_error() const
 {
-  return std::any_of(
-      boxes_.begin(), boxes_.end(),
-      [](const auto &entry) { return !entry.second.message.empty(); });
+  return std::any_of(boxes_.begin(), boxes_.end(), [](const auto &entry) {
+    return !entry.second.message.empty();
+  });
 }
 
 void NumberBoxes::erase_prefix(std::string_view prefix)

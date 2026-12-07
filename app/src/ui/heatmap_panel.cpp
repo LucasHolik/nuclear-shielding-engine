@@ -600,16 +600,15 @@ bool HeatmapPanel::draw(EditModel &model, RunController &controller,
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const float btn_w = 24.0f * scale;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float slider_w = std::max(32.0f * scale,
-                                    avail_w - 2.0f * (btn_w + spacing));
+    const float slider_w =
+        std::max(32.0f * scale, avail_w - 2.0f * (btn_w + spacing));
 
     ImGui::BeginDisabled(req_planes == 0 || request.mesh_index == 0);
     if(ImGui::Button("-##slice_prev", ImVec2(btn_w, 0.0f)))
     {
-      const std::size_t prev =
-          request.mesh_index > 0
-              ? std::min(request.mesh_index - 1, max_index)
-              : 0;
+      const std::size_t prev = request.mesh_index > 0
+                                   ? std::min(request.mesh_index - 1, max_index)
+                                   : 0;
       controller.request_mesh_slice(request.mesh_axis, prev);
       boxes.erase_prefix("##slice_index");
     }
@@ -737,9 +736,8 @@ bool HeatmapPanel::draw(EditModel &model, RunController &controller,
          !std::isfinite(display_.manual_hi) ||
          !(display_.manual_hi > display_.manual_lo))
       {
-        seed_manual_range(display_,
-                          auto_range.available ? auto_range : view_.range,
-                          boxes);
+        seed_manual_range(
+            display_, auto_range.available ? auto_range : view_.range, boxes);
       }
     }
 

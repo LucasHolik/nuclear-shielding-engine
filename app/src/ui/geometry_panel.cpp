@@ -92,11 +92,10 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
   }
   else if(selected.run_id != 0)
   {
-    text_wrapped_colored(c.ok_green,
-                         live.stale
-                             ? "Compiled vs Working: showing Compiled Run "
-                               "(working edits not yet run)."
-                             : "Compiled vs Working: showing Compiled Run.");
+    text_wrapped_colored(
+        c.ok_green, live.stale ? "Compiled vs Working: showing Compiled Run "
+                                 "(working edits not yet run)."
+                               : "Compiled vs Working: showing Compiled Run.");
   }
   else
   {
@@ -141,8 +140,8 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
                               ImGuiTableColumnFlags_WidthStretch, 0.9f);
       ImGui::TableSetupColumn("dr (cm)", ImGuiTableColumnFlags_WidthStretch,
                               0.65f);
-      ImGui::TableSetupColumn("Half-h (cm)",
-                              ImGuiTableColumnFlags_WidthStretch, 0.9f);
+      ImGui::TableSetupColumn("Half-h (cm)", ImGuiTableColumnFlags_WidthStretch,
+                              0.9f);
       ImGui::TableSetupColumn("dh (cm)", ImGuiTableColumnFlags_WidthStretch,
                               0.65f);
       ImGui::TableSetupColumn("Importance", ImGuiTableColumnFlags_WidthStretch,
@@ -332,8 +331,7 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
       if(run_requested != nullptr && run_label != nullptr)
       {
         ImGui::BeginDisabled(!can_run);
-        if(ImGui::SmallButton(
-               (std::string(run_label) + "##csg_run").c_str()))
+        if(ImGui::SmallButton((std::string(run_label) + "##csg_run").c_str()))
         {
           *run_requested = true;
         }

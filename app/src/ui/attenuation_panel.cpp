@@ -119,9 +119,9 @@ bool AttenuationPanel::draw(const PresetMaterials *materials,
     const double src_e =
         scen.source.spectrum == sim::SpectrumKind::mono
             ? scen.source.energy_MeV
-            : (1.5 * scen.source.watt_a_MeV +
-               0.25 * scen.source.watt_a_MeV * scen.source.watt_a_MeV *
-                   scen.source.watt_b_per_MeV);
+            : (1.5 * scen.source.watt_a_MeV + 0.25 * scen.source.watt_a_MeV *
+                                                  scen.source.watt_a_MeV *
+                                                  scen.source.watt_b_per_MeV);
     const bool valid_src_e = std::isfinite(src_e) && src_e > 0.0;
     ImGui::BeginDisabled(!valid_src_e);
     if(ImGui::SmallButton("From active source"))
@@ -188,8 +188,8 @@ bool AttenuationPanel::draw(const PresetMaterials *materials,
   if(begin_form_table("##atten_inputs"))
   {
     form_label("Energy (MeV)");
-    double_box(energy_box_, "##atten_energy", energy_MeV_, fonts.mono,
-               "Energy", "Photon energy in MeV (> 0).", false, 0.0f, true);
+    double_box(energy_box_, "##atten_energy", energy_MeV_, fonts.mono, "Energy",
+               "Photon energy in MeV (> 0).", false, 0.0f, true);
 
     form_label("Max thickness (cm)");
     double_box(thickness_box_, "##atten_thickness", max_thickness_cm_,
@@ -198,8 +198,8 @@ bool AttenuationPanel::draw(const PresetMaterials *materials,
     ImGui::EndTable();
   }
 
-  float energy_slider = static_cast<float>(
-      std::clamp(energy_MeV_, kEnergyMin, kEnergyMax));
+  float energy_slider =
+      static_cast<float>(std::clamp(energy_MeV_, kEnergyMin, kEnergyMax));
   if(ImGui::SliderFloat("##atten_energy_slider", &energy_slider,
                         static_cast<float>(kEnergyMin),
                         static_cast<float>(kEnergyMax), "E = %.4g MeV",
@@ -245,7 +245,7 @@ bool AttenuationPanel::draw(const PresetMaterials *materials,
   }
 
   const AttenuationCacheKey current_key{
-      material_index_,     energy_MeV_, max_thickness_cm_,
+      material_index_,        energy_MeV_,         max_thickness_cm_,
       show_without_coherent_, show_with_coherent_, true,
   };
   const bool same_materials = (cached_materials_ == materials);
@@ -266,19 +266,17 @@ bool AttenuationPanel::draw(const PresetMaterials *materials,
     cache_ok_ = true;
     cache_error_.clear();
     const double x_min =
-        log_x_
-            ? std::max(1.0e-6,
-                       std::min(0.01, max_thickness_cm_ /
-                                          static_cast<double>(samples_)))
-            : 0.0;
+        log_x_ ? std::max(1.0e-6,
+                          std::min(0.01, max_thickness_cm_ /
+                                             static_cast<double>(samples_)))
+               : 0.0;
     try
     {
       if(show_without_coherent_)
       {
         cached_mu_without_ =
             phys::linear_attenuation(mat, energy_MeV_, phys::Coherent::exclude);
-        cached_mu_rho_without_ =
-            mat.mu_rho_total_without_coherent(energy_MeV_);
+        cached_mu_rho_without_ = mat.mu_rho_total_without_coherent(energy_MeV_);
         cached_t_without_ = phys::transmission_vs_thickness(
             mat, energy_MeV_, x_min, max_thickness_cm_, samples_,
             phys::Coherent::exclude);

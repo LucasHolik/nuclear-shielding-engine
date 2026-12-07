@@ -136,10 +136,9 @@ FileDialog::pick_recent_file(const std::filesystem::path &default_dir,
     return unavailable_result(init_error_);
   const std::string dir_utf8 = utf8_arg(default_dir);
   nfdu8char_t *out_path = nullptr;
-  const nfdresult_t result =
-      NFD_SaveDialogU8(&out_path, nullptr, 0,
-                       dir_utf8.empty() ? nullptr : dir_utf8.c_str(),
-                       default_name.empty() ? nullptr : default_name.c_str());
+  const nfdresult_t result = NFD_SaveDialogU8(
+      &out_path, nullptr, 0, dir_utf8.empty() ? nullptr : dir_utf8.c_str(),
+      default_name.empty() ? nullptr : default_name.c_str());
   return finish_dialog(result, out_path);
 }
 

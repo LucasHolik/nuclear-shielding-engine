@@ -8,11 +8,11 @@
 namespace
 {
 
+using nse::app::build_viewport_guides;
 using nse::app::RenderMapping;
 using nse::app::RunInvariants;
 using nse::app::RunSnapshot;
 using nse::app::ViewportGuides;
-using nse::app::build_viewport_guides;
 using nse::sim::MeshAxis;
 using nse::sim::Scenario;
 using nse::sim::SourceKind;
