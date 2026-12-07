@@ -4,9 +4,11 @@
 #include "edit_model.hpp"
 #include "run_controller.hpp"
 #include "ui/edit_widgets.hpp"
+#include "ui/theme.hpp"
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -14,218 +16,461 @@
 namespace nse::app
 {
 
-bool RunPanel::draw(EditModel &model, RunController &controller)
+namespace
 {
-  if(!ImGui::Begin("Run"))
+
+enum class StepStatus
+{
+  pending,
+  active,
+  done,
+  warning,
+  failed
+};
+
+struct PhaseSteps
+{
+  StepStatus compile = StepStatus::pending;
+  StepStatus transport = StepStatus::pending;
+  StepStatus finalise = StepStatus::pending;
+};
+
+PhaseSteps derive_steps(const LiveRunView &live, bool has_invariants)
+{
+  PhaseSteps s;
+  switch(live.state)
+  {
+  case RunState::idle:
+    break;
+  case RunState::compiling:
+    s.compile = StepStatus::active;
+    break;
+  case RunState::running:
+    s.compile = StepStatus::done;
+    s.transport = StepStatus::active;
+    break;
+  case RunState::cancelling:
+    if(live.compiling)
+    {
+      s.compile = StepStatus::warning;
+    }
+    else
+    {
+      s.compile = StepStatus::done;
+      s.transport = StepStatus::warning;
+    }
+    break;
+  case RunState::finished:
+    s.compile = StepStatus::done;
+    s.transport = live.cancelled ? StepStatus::warning : StepStatus::done;
+    s.finalise = StepStatus::done;
+    break;
+  case RunState::failed:
+    if(!has_invariants)
+    {
+      s.compile = StepStatus::failed;
+    }
+    else
+    {
+      s.compile = StepStatus::done;
+      s.transport = StepStatus::failed;
+    }
+    break;
+  }
+  return s;
+}
+
+ImVec2 measure_step_badge(const char *label, StepStatus status,
+                          const UiFonts &fonts)
+{
+  const bool bold =
+      status == StepStatus::active || status == StepStatus::warning;
+  ImFont *font = (bold && fonts.semibold != nullptr) ? fonts.semibold : nullptr;
+  if(font != nullptr)
+    ImGui::PushFont(font);
+  const ImVec2 text_sz = ImGui::CalcTextSize(label);
+  if(font != nullptr)
+    ImGui::PopFont();
+  const float scale = ui_scale();
+  const ImVec2 pad(6.0f * scale, 3.0f * scale);
+  return ImVec2(text_sz.x + pad.x * 2.0f,
+                std::max(ImGui::GetFrameHeight(), text_sz.y + pad.y * 2.0f));
+}
+
+void draw_step_badge(const char *label, StepStatus status, const UiFonts &fonts)
+{
+  const ThemeColors &c = theme_colors();
+  ImVec4 fg = c.muted_text;
+  ImVec4 bg(0.16f, 0.175f, 0.21f, 0.70f);
+  ImVec4 border = c.border_subtle;
+  const bool bold =
+      status == StepStatus::active || status == StepStatus::warning;
+  switch(status)
+  {
+  case StepStatus::pending:
+    break;
+  case StepStatus::active:
+    fg = ImVec4(0.95f, 0.97f, 1.0f, 1.0f);
+    bg = ImVec4(c.accent.x, c.accent.y, c.accent.z, 0.35f);
+    border = c.accent;
+    break;
+  case StepStatus::done:
+    fg = c.ok_green;
+    bg = ImVec4(c.ok_green.x, c.ok_green.y, c.ok_green.z, 0.16f);
+    border = ImVec4(c.ok_green.x, c.ok_green.y, c.ok_green.z, 0.65f);
+    break;
+  case StepStatus::warning:
+    fg = c.warning_amber;
+    bg = ImVec4(c.warning_amber.x, c.warning_amber.y, c.warning_amber.z, 0.22f);
+    border = c.warning_amber;
+    break;
+  case StepStatus::failed:
+    fg = c.error_red;
+    bg = ImVec4(c.error_red.x, c.error_red.y, c.error_red.z, 0.22f);
+    border = c.error_red;
+    break;
+  }
+
+  ImFont *font = (bold && fonts.semibold != nullptr) ? fonts.semibold : nullptr;
+  if(font != nullptr)
+    ImGui::PushFont(font);
+  const ImVec2 text_sz = ImGui::CalcTextSize(label);
+  const float font_size = ImGui::GetFontSize();
+  if(font != nullptr)
+    ImGui::PopFont();
+
+  const float scale = ui_scale();
+  const ImVec2 pad(6.0f * scale, 3.0f * scale);
+  const ImVec2 pos = ImGui::GetCursorScreenPos();
+  const ImVec2 box_sz(
+      text_sz.x + pad.x * 2.0f,
+      std::max(ImGui::GetFrameHeight(), text_sz.y + pad.y * 2.0f));
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  if(dl != nullptr)
+  {
+    const float rounding = ImGui::GetStyle().FrameRounding;
+    dl->AddRectFilled(pos, ImVec2(pos.x + box_sz.x, pos.y + box_sz.y),
+                      ImGui::ColorConvertFloat4ToU32(bg), rounding);
+    dl->AddRect(pos, ImVec2(pos.x + box_sz.x, pos.y + box_sz.y),
+                ImGui::ColorConvertFloat4ToU32(border), rounding);
+    const ImVec2 text_pos(pos.x + pad.x, pos.y + (box_sz.y - text_sz.y) * 0.5f);
+    dl->AddText(font, font != nullptr ? font_size : 0.0f, text_pos,
+                ImGui::ColorConvertFloat4ToU32(fg), label);
+  }
+  ImGui::Dummy(box_sz);
+}
+
+void draw_phase_stepper(const LiveRunView &live, bool has_invariants,
+                        const UiFonts &fonts)
+{
+  const PhaseSteps steps = derive_steps(live, has_invariants);
+  const ThemeColors &c = theme_colors();
+  const float kGap = 4.0f * ui_scale();
+  const float line_max_x =
+      ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  const float arrow_w = ImGui::CalcTextSize("->").x;
+
+  draw_step_badge("Compile", steps.compile, fonts);
+
+  const float transport_w =
+      measure_step_badge("Transport", steps.transport, fonts).x;
+  if(ImGui::GetItemRectMax().x + kGap * 2.0f + arrow_w + transport_w <=
+     line_max_x)
+  {
+    ImGui::SameLine(0.0f, kGap);
+  }
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(c.muted_text, "->");
+  ImGui::SameLine(0.0f, kGap);
+  draw_step_badge("Transport", steps.transport, fonts);
+
+  const float finalise_w =
+      measure_step_badge("Finalise", steps.finalise, fonts).x;
+  if(ImGui::GetItemRectMax().x + kGap * 2.0f + arrow_w + finalise_w <=
+     line_max_x)
+  {
+    ImGui::SameLine(0.0f, kGap);
+  }
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(c.muted_text, "->");
+  ImGui::SameLine(0.0f, kGap);
+  draw_step_badge("Finalise", steps.finalise, fonts);
+}
+
+void draw_dual_progress_bar(float sim_fraction, float merged_fraction,
+                            const char *overlay, const UiFonts &fonts)
+{
+  const ThemeColors &c = theme_colors();
+  const ImGuiStyle &style = ImGui::GetStyle();
+  const float scale = ui_scale();
+  const float width = std::max(40.0f * scale, ImGui::GetContentRegionAvail().x);
+  const float height = ImGui::GetFrameHeight();
+  const ImVec2 pos = ImGui::GetCursorScreenPos();
+  const ImVec2 end(pos.x + width, pos.y + height);
+
+  const float sim_clamped = std::clamp(sim_fraction, 0.0f, 1.0f);
+  const float merged_clamped =
+      std::clamp(std::min(merged_fraction, sim_clamped), 0.0f, 1.0f);
+
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  if(dl != nullptr)
+  {
+    dl->AddRectFilled(pos, end, ImGui::GetColorU32(ImGuiCol_FrameBg),
+                      style.FrameRounding);
+
+    if(sim_clamped > 0.0f)
+    {
+      const ImVec4 sim_col(c.stale_blue.x, c.stale_blue.y, c.stale_blue.z,
+                           0.45f);
+      dl->AddRectFilled(pos, ImVec2(pos.x + width * sim_clamped, end.y),
+                        ImGui::ColorConvertFloat4ToU32(sim_col),
+                        style.FrameRounding);
+    }
+    if(merged_clamped > 0.0f)
+    {
+      const ImVec4 merged_col(c.run_green.x, c.run_green.y, c.run_green.z,
+                              0.92f);
+      dl->AddRectFilled(pos, ImVec2(pos.x + width * merged_clamped, end.y),
+                        ImGui::ColorConvertFloat4ToU32(merged_col),
+                        style.FrameRounding);
+    }
+    dl->AddRect(pos, end, ImGui::ColorConvertFloat4ToU32(c.border_subtle),
+                style.FrameRounding);
+
+    if(overlay != nullptr && *overlay != '\0')
+    {
+      ImFont *font = fonts.mono;
+      if(font != nullptr)
+        ImGui::PushFont(font);
+      const ImVec2 text_sz = ImGui::CalcTextSize(overlay);
+      const ImVec2 text_pos(
+          pos.x + std::max(4.0f * scale, (width - text_sz.x) * 0.5f),
+          pos.y + (height - text_sz.y) * 0.5f);
+      dl->PushClipRect(pos, end, true);
+      dl->AddText(font, ImGui::GetFontSize(), text_pos,
+                  ImGui::GetColorU32(ImGuiCol_Text), overlay);
+      dl->PopClipRect();
+      if(font != nullptr)
+        ImGui::PopFont();
+    }
+  }
+  ImGui::Dummy(ImVec2(width, height));
+}
+
+} // namespace
+
+bool RunPanel::draw(EditModel &model, RunController &controller,
+                    const UiFonts &fonts, bool *p_open)
+{
+  if(p_open != nullptr && !*p_open)
+    return false;
+  if(!ImGui::Begin("Run", p_open))
   {
     ImGui::End();
     return false;
   }
 
-  // THE BOXES THIS PANEL IS DRAWING, TIED TO THE SCENARIO THEY BELONG TO
-  // (G5e-D3). Building the scope is what drops a refused entry and its message
-  // when a Revert, a New or an Open has replaced every field at once; it is
-  // also the only way to reach a box, so this is a rule a panel cannot forget.
   const BoxScope boxes(boxes_, model);
-
+  const ThemeColors &c = theme_colors();
+  const LiveRunView live = controller.live_view(model.scenario());
   const bool busy = controller.busy();
-  const RunRates rates = controller.rates();
-  const sim::RunProgress &progress = controller.progress();
 
-  // ASCII only: ImGui's default font is built with GetGlyphRangesDefault()
-  // (0x20-0xFF), so anything above Latin-1 renders as the fallback glyph.
-  ImGui::TextWrapped("Scenario '%s'%s", model.scenario().name.c_str(),
-                     model.dirty() ? " *" : "");
-  ImGui::Text("State: %s", run_state_name(controller.state()));
-
-  ImGui::Separator();
-
-  // THE FOUR PARAMETERS, AND TWO OF THEM ARE THE SCENARIO'S (G5d-D2).
-  // `histories` and `seed` are fields of the model - the same fields the file
-  // carries and the same two an edit writes - so the seed box costs a recompile
-  // and the thread box does not. All four go through G5d-D3's reader: a typed
-  // "-1" is refused at the box, never wrapped and never clamped.
-  //
-  // THE SCENARIO'S TWO STAY EDITABLE WHILE A RUN IS IN FLIGHT, because editing
-  // during a run is what Apply is for (D11): the edit lands in the model, which
-  // IS the pending scenario, and reaches nothing the worker is holding. The
-  // RunOptions two are greyed, because the controller read them at start() and
-  // a box that pretended otherwise would be a control that does nothing.
-  u64_box(boxes, "histories", model.edit().histories);
-  u64_box(boxes, "seed", model.edit().seed);
-  ImGui::BeginDisabled(busy);
-  RunParameters &parameters = controller.parameters();
-  unsigned_box(boxes, "threads", parameters.threads);
-  ImGui::SetItemTooltip("0 uses every core. Threads do not change the answer "
-                        "(V-P9a) - only how long it takes.");
-  u64_box(boxes, "chunk", parameters.chunk);
-  ImGui::SetItemTooltip("Histories per chunk. This SELECTS the summation "
-                        "order: two runs at different chunk sizes differ in "
-                        "the last ulps of every error bar.");
-  ImGui::EndDisabled();
-
-  ImGui::Separator();
-
-  // WHAT THIS RUN WILL COST, BEFORE IT IS STARTED (G5-D6, G5d-D6). Every figure
-  // here is `sim::run_footprint`'s - the same function the CLI's pre-run block
-  // prints from and the same one the refusal below is computed on, so the
-  // number a user is told and the number they are refused with cannot differ.
-  const sim::RunFootprint footprint =
-      sim::run_footprint(model.scenario(), controller.options());
-  if(footprint.total_bytes > 0.0)
-  {
-    ImGui::Text("footprint: %s across %llu copies",
-                format_bytes(footprint.total_bytes).c_str(),
-                static_cast<unsigned long long>(footprint.copies));
-    ImGui::SetItemTooltip("The reduction holds one copy of every mesh and "
-                          "recorder per pool slot as well as the master, so "
-                          "the thread count multiplies what a mesh costs.");
-  }
-  // REFUSED, NOT WARNED: the button is greyed on the same function `start()`
-  // fails with, so the affordance and the refusal cannot come apart.
-  const std::string over_budget = controller.refuse_footprint(model.scenario());
-  if(!over_budget.empty())
-  {
-    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s",
-                       over_budget.c_str());
-  }
-  if(!controller.budget().message.empty())
-    ImGui::TextWrapped("%s", controller.budget().message.c_str());
-
-  ImGui::Separator();
-
-  // RUN IS GREYED ON THE SCENARIO'S OWN PROBLEMS AND NOT ON THE OTHER LIST
-  // (G5d-D4): a rule the user can fix by typing blocks the button; a library
-  // that did not load is a condition of this installation, and the refusal for
-  // it comes from compile(), through the controller's message. It is greyed on
-  // the memory ceiling too, which is the enforcement G3-O4 handed to the GUI.
-  const bool runnable = model.runnable() && over_budget.empty();
-  ImGui::BeginDisabled(busy || !runnable);
-  if(ImGui::Button("Run"))
-    controller.start(model.scenario());
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  ImGui::BeginDisabled(!busy);
-  if(ImGui::Button("Stop"))
-    controller.request_stop();
-  ImGui::EndDisabled();
-  ImGui::SetItemTooltip("A cancel is polled before each chunk claim, so the "
-                        "run ends on the next chunk boundary rather than at "
-                        "once.");
-  ImGui::SameLine();
-
-  // APPLY, WITH THE CONFIRM D11 ASKS FOR. Results belong to exactly one
-  // scenario, so restarting is the honest answer to an edit made mid-run - and
-  // it throws away a run that is under way, which is what the popup is for. The
-  // sequence after the confirm is the controller's (cancel, wait, replace,
-  // restart, in that order, spread over frames rather than blocking one).
-  ImGui::BeginDisabled(!busy || !runnable);
-  if(ImGui::Button("Apply & restart"))
-    ImGui::OpenPopup("Apply?");
-  ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Stop this run and start again with the edited "
-                        "scenario. The run in flight is discarded.");
-  if(ImGui::BeginPopupModal("Apply?", nullptr,
-                            ImGuiWindowFlags_AlwaysAutoResize))
-  {
-    ImGui::TextWrapped("Stop the run in flight and start again with the "
-                       "edited scenario? The histories run so far are "
-                       "discarded - a result belongs to one scenario.");
-    if(ImGui::Button("Apply"))
-    {
-      controller.request_apply(model.scenario());
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if(ImGui::Button("Cancel"))
-      ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
-  }
-
-  // The bar and its own label, which is the counter rather than a percentage
-  // the bar already draws.
-  //
-  // BEFORE THE FIRST RUN THERE IS NO PROGRESS TO DRAW, and that is not the same
-  // question `run_rates` answers. `histories_requested` is filled in by
-  // `start()`, so a zero denominator here means "nothing has been asked for
-  // yet" - where `run_rates` reads a zero denominator as a run OF no histories
-  // and calls it complete (a case pins that, and it is right for a run). Drawn
-  // straight through, the app opened on a full bar reading "0 / 0 histories".
-  // So the denominator falls back to the box above it, which is the count a Run
-  // would ask for, and the bar to empty. The controller held this number itself
-  // until G5d-D2 retired `histories` from `RunParameters`.
-  const bool asked = progress.histories_requested > 0;
-  char overlay[64];
-  std::snprintf(
-      overlay, sizeof(overlay), "%llu / %llu histories",
-      static_cast<unsigned long long>(progress.histories_done),
-      static_cast<unsigned long long>(asked ? progress.histories_requested
-                                            : model.scenario().histories));
-  ImGui::ProgressBar(asked ? static_cast<float>(rates.fraction) : 0.0f,
-                     ImVec2(-1.0f, 0.0f), overlay);
-
-  ImGui::Text("elapsed: %s", format_duration(progress.seconds).c_str());
-  ImGui::SameLine();
-  // NOT AVAILABLE IS A STATE A PANEL DRAWS, not a zero it prints: a rate over
-  // no histories or no seconds is not a slow run, it is no measurement.
-  if(rates.rate_available)
-    ImGui::Text("| %.1f histories/s", rates.histories_per_second);
-  else
-    ImGui::TextUnformatted("| rate: -");
-  ImGui::SameLine();
-  if(rates.eta_available)
-    ImGui::Text("| eta %s", format_duration(rates.eta_seconds).c_str());
-  else
-    ImGui::TextUnformatted("| eta: -");
-
-  if(controller.state() == RunState::cancelling)
-  {
-    ImGui::TextWrapped(
-        "%s", controller.apply_pending()
-                  ? "Restarting - the edited scenario starts when the chunk in "
-                    "flight has merged."
-                  : "Stopping - the run ends when the chunk in flight has "
-                    "merged.");
-  }
-
+  // Concise error banner on failure.
   if(!controller.message().empty())
   {
-    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s",
-                       controller.message().c_str());
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.28f, 0.11f, 0.11f, 0.72f));
+    ImGui::PushStyleColor(ImGuiCol_Border, c.error_red);
+    ImGui::BeginChild("##run_error_banner", ImVec2(-1.0f, 0.0f),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    text_wrapped_colored(c.error_red, "%s", controller.message().c_str());
+    ImGui::EndChild();
+    ImGui::PopStyleColor(2);
+    ImGui::Spacing();
   }
 
-  // THE TWO LISTS, DRAWN AS THE TWO DIFFERENT THINGS THEY ARE (G5d-D4). The
-  // first is what a user can fix by typing and is what greys Run; the second is
-  // what this installation cannot serve, and reads as the machine problem it
-  // is. Both come off the model, which recomputes them every frame - the panel
-  // lists them and decides nothing.
-  if(!model.problems().empty())
-  {
-    ImGui::SeparatorText("Scenario problems");
-    for(const std::string &problem : model.problems())
-      ImGui::TextWrapped("- %s", problem.c_str());
-  }
+  // General scenario issues (name, histories) not tied to a specific tab.
+  const std::vector<std::string> general_problems =
+      model.section_problems(ScenarioSection::general);
+  draw_validation_banner(general_problems);
+
+  // Missing nuclear data libraries on this installation.
   if(!model.unavailable().empty())
   {
-    ImGui::SeparatorText("Not available in this installation");
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.26f, 0.19f, 0.09f, 0.70f));
+    ImGui::PushStyleColor(ImGuiCol_Border, c.warning_amber);
+    ImGui::BeginChild("##run_unavailable", ImVec2(-1.0f, 0.0f),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::TextColored(c.warning_amber, "Missing nuclear data:");
     for(const std::string &missing : model.unavailable())
       ImGui::TextWrapped("- %s", missing.c_str());
+    ImGui::EndChild();
+    ImGui::PopStyleColor(2);
+    ImGui::Spacing();
   }
 
-  // The run's own numbers, which no observer is ever handed: the energy audit
-  // is the DRIVER's, not any tally's, and it reaches the app on the RunResult
-  // when the run ends. The rest of what a finished run has to say is the
-  // Results panel's, at G5c.
-  if(const auto &result = controller.result(); result.has_value())
+  ImGui::SeparatorText("Execution");
+  draw_phase_stepper(live, controller.invariants() != nullptr, fonts);
+  ImGui::Spacing();
+
+  // Dual-layer progress bar: simulated (background fill) + merged (foreground).
+  const bool has_requested = live.counts.histories_requested > 0;
+  const std::uint64_t denom = has_requested ? live.counts.histories_requested
+                                            : model.scenario().histories;
+  const float sim_fraction =
+      (!has_requested || live.state == RunState::compiling)
+          ? 0.0f
+          : static_cast<float>(live.simulated_rates.fraction);
+  const float merged_fraction =
+      (!has_requested || live.state == RunState::compiling)
+          ? 0.0f
+          : static_cast<float>(live.merged_rates.fraction);
+
+  char overlay[64];
+  if(live.state == RunState::compiling ||
+     (live.state == RunState::cancelling && live.compiling))
   {
-    ImGui::Separator();
-    ImGui::Text("%llu histories in %s%s",
-                static_cast<unsigned long long>(result->histories),
-                format_duration(result->seconds).c_str(),
-                result->cancelled ? " (stopped short)" : "");
-    ImGui::Text("energy balance residual: %.3e MeV/history",
-                result->energy_balance_residual());
+    std::snprintf(overlay, sizeof(overlay), "Compiling scenario...");
   }
+  else
+  {
+    std::snprintf(
+        overlay, sizeof(overlay), "%llu / %llu",
+        static_cast<unsigned long long>(live.counts.histories_simulated),
+        static_cast<unsigned long long>(denom));
+  }
+  draw_dual_progress_bar(sim_fraction, merged_fraction, overlay, fonts);
+  ImGui::SetItemTooltip("Light fill: simulated histories in flight.\n"
+                        "Green fill: merged histories folded into tallies.");
+
+  if(fonts.mono != nullptr)
+    ImGui::PushFont(fonts.mono);
+  ImGui::TextWrapped(
+      "%llu / %llu simulated \xc2\xb7 %llu / %llu chunks merged \xc2\xb7 %u "
+      "worker%s",
+      static_cast<unsigned long long>(live.counts.histories_simulated),
+      static_cast<unsigned long long>(denom),
+      static_cast<unsigned long long>(live.counts.chunks_merged),
+      static_cast<unsigned long long>(live.counts.chunks_total),
+      live.counts.active_workers, live.counts.active_workers == 1 ? "" : "s");
+  if(fonts.mono != nullptr)
+    ImGui::PopFont();
+
+  if(live.state == RunState::cancelling)
+  {
+    if(live.compiling)
+    {
+      text_wrapped_colored(c.warning_amber, "%s",
+                           live.apply_pending
+                               ? "Restarting after compilation stops..."
+                               : "Stopping compilation...");
+    }
+    else if(live.apply_pending)
+    {
+      text_wrapped_colored(c.warning_amber,
+                           "Restarting with the edited scenario...");
+    }
+    else
+    {
+      text_wrapped_colored(
+          c.warning_amber,
+          "Stopping at next history boundary (keeping completed chunks)...");
+    }
+  }
+  else if(live.state == RunState::finished && live.cancelled)
+  {
+    text_wrapped_colored(c.warning_amber, "%s",
+                         live.counts.histories_merged > 0
+                             ? "Stopped short - completed chunks kept."
+                             : "Stopped before the first chunk completed.");
+  }
+
+  ImGui::Spacing();
+  if(ImGui::BeginTable("##run_metrics", 3, ImGuiTableFlags_SizingStretchSame))
+  {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextColored(c.muted_text, "Elapsed");
+    ImGui::TableNextColumn();
+    ImGui::TextColored(c.muted_text, "Rate");
+    ImGui::TableNextColumn();
+    ImGui::TextColored(c.muted_text, "ETA");
+
+    ImGui::TableNextRow();
+    if(fonts.mono != nullptr)
+      ImGui::PushFont(fonts.mono);
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(format_duration(live.live_elapsed_seconds).c_str());
+    ImGui::TableNextColumn();
+    const RunRates &rate_src = live.simulated_rates.rate_available
+                                   ? live.simulated_rates
+                                   : live.merged_rates;
+    if(rate_src.rate_available)
+      ImGui::Text("%.1f /s", rate_src.histories_per_second);
+    else
+      ImGui::TextUnformatted("-");
+    ImGui::TableNextColumn();
+    if(live.simulated_rates.eta_available)
+      ImGui::TextUnformatted(
+          format_duration(live.simulated_rates.eta_seconds).c_str());
+    else
+      ImGui::TextUnformatted("-");
+    if(fonts.mono != nullptr)
+      ImGui::PopFont();
+    ImGui::EndTable();
+  }
+
+  ImGui::SeparatorText("Reproducibility & Chunking");
+  if(begin_form_table("##run_params"))
+  {
+    form_label("Seed",
+               "Deterministic random-number seed. Each history uses an "
+               "independent substream, so results stay identical across "
+               "thread counts.");
+    u64_box(boxes, "##seed", model.edit().seed, fonts.mono, "Seed");
+
+    form_label("Chunk",
+               "Histories per work chunk. Defines the fixed left-fold "
+               "summation order; different chunk sizes can alter the "
+               "least-significant digits of tallies and uncertainties. "
+               "Default 1024 matches the CLI.");
+    ImGui::BeginDisabled(busy);
+    u64_box(boxes, "##chunk", controller.parameters().chunk, fonts.mono,
+            "Chunk");
+    ImGui::EndDisabled();
+
+    ImGui::EndTable();
+  }
+
+  ImGui::SeparatorText("Memory Budget");
+  const sim::RunFootprint footprint =
+      sim::run_footprint(model.scenario(), controller.options());
+  const double ceiling = controller.budget().ceiling_bytes;
+  const double ratio = ceiling > 0.0 ? footprint.total_bytes / ceiling : 0.0;
+  const ImVec4 mem_color = ratio >= 1.0   ? c.error_red
+                           : ratio >= 0.8 ? c.warning_amber
+                                          : c.ok_green;
+  const std::string mem_overlay =
+      format_bytes(footprint.total_bytes) + " / " + format_bytes(ceiling);
+  ImGui::PushStyleColor(ImGuiCol_PlotHistogram, mem_color);
+  ImGui::ProgressBar(std::clamp(static_cast<float>(ratio), 0.0f, 1.0f),
+                     ImVec2(-1.0f, ImGui::GetFrameHeight()),
+                     mem_overlay.c_str());
+  ImGui::PopStyleColor();
+  ImGui::SetItemTooltip("Estimated run memory across worker tally copies and "
+                        "the track recorder buffer.");
+
+  if(footprint.total_bytes > 0.0)
+  {
+    text_wrapped_disabled("Estimated across %llu worker/master %s",
+                          static_cast<unsigned long long>(footprint.copies),
+                          footprint.copies == 1 ? "copy" : "copies");
+  }
+  const std::string over_budget = controller.refuse_footprint(model.scenario());
+  if(!over_budget.empty())
+    text_wrapped_colored(c.error_red, "%s", over_budget.c_str());
+  if(!controller.budget().message.empty())
+    text_wrapped_colored(c.warning_amber, "%s",
+                         controller.budget().message.c_str());
 
   ImGui::End();
   return true;

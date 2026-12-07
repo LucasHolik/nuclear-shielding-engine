@@ -120,6 +120,7 @@ struct Shared
   std::uint64_t histories_done = 0;
   std::uint64_t chunks_done = 0;
   bool cancel_seen = false;
+  bool aborted = false;
   std::uint64_t error_chunk = 0;
   std::exception_ptr error;
   std::chrono::steady_clock::time_point last_observer{};
@@ -288,6 +289,18 @@ RunResult Simulation::run(std::uint64_t n_histories,
   // case takes a path of its own.
   const unsigned workers = reduction_workers(opts.threads, chunks);
 
+  if(opts.live != nullptr)
+  {
+    opts.live->histories_simulated.store(0, std::memory_order_relaxed);
+    opts.live->histories_merged.store(0, std::memory_order_relaxed);
+    opts.live->histories_requested.store(n_histories,
+                                         std::memory_order_relaxed);
+    opts.live->chunks_claimed.store(0, std::memory_order_relaxed);
+    opts.live->chunks_merged.store(0, std::memory_order_relaxed);
+    opts.live->chunks_total.store(chunks, std::memory_order_relaxed);
+    opts.live->active_workers.store(0, std::memory_order_relaxed);
+  }
+
   // THE POOL IS THE BACK-PRESSURE (G2-D7), stated as one invariant rather than
   // as a second number: in flight + pending <= pool size, so with
   // pool = workers + slack at most `slack` completed-but-unmerged partials can
@@ -364,7 +377,7 @@ RunResult Simulation::run(std::uint64_t n_histories,
     p.chunks_done = shared.chunks_done;
     p.chunks_total = chunks;
     p.seconds = final_seconds ? *final_seconds : elapsed();
-    p.cancelled = final_seconds ? shared.histories_done < n_histories
+    p.cancelled = final_seconds ? (shared.histories_done < n_histories)
                                 : shared.cancel_seen;
     // The master wiring, both halves of it: the tallies the observer has been
     // handed since G2b and, since G4c T7, the instruments beside them
@@ -408,6 +421,13 @@ RunResult Simulation::run(std::uint64_t n_histories,
       shared.histories_done += std::min(opts.chunk, n_histories - first);
       ++shared.chunks_done;
       ++shared.next_to_merge;
+      if(opts.live != nullptr)
+      {
+        opts.live->histories_merged.store(shared.histories_done,
+                                          std::memory_order_release);
+        opts.live->chunks_merged.store(shared.chunks_done,
+                                       std::memory_order_release);
+      }
     }
     observe(lock, std::nullopt);
   };
@@ -438,6 +458,9 @@ RunResult Simulation::run(std::uint64_t n_histories,
         first + std::min(opts.chunk, n_histories - first);
     for(std::uint64_t k = first; k < last; ++k)
     {
+      if(opts.abort != nullptr && opts.abort->load(std::memory_order_relaxed))
+        return false;
+
       // The substream is a function of (run seed, history index) and nothing
       // else, which is why a chunk may be transported anywhere at any time.
       random::Rng rng(run_seed_, k);
@@ -506,6 +529,9 @@ RunResult Simulation::run(std::uint64_t n_histories,
              "per-history energy conservation violated");
       (void)residual;
       (void)scale;
+
+      if(opts.live != nullptr)
+        opts.live->histories_simulated.fetch_add(1, std::memory_order_relaxed);
     }
 
     // THE CHUNK'S LAST ACT, before the partial is parked for the drain
@@ -515,6 +541,7 @@ RunResult Simulation::run(std::uint64_t n_histories,
     // with a fallback - it is where the chunk's bookkeeping is completed. A
     // chunk that transported nothing settles anyway, and it is a no-op.
     settle_tallies(view);
+    return true;
   };
 
   // --- one worker ----------------------------------------------------------
@@ -524,6 +551,17 @@ RunResult Simulation::run(std::uint64_t n_histories,
   // the fold, and a throwing observer alike - is captured here and rethrown by
   // run() after the join (G2-D9).
   const auto worker = [&] {
+    struct ActiveWorkerGuard
+    {
+      LiveCounters *live;
+      bool active;
+      ~ActiveWorkerGuard()
+      {
+        if(active && live != nullptr)
+          live->active_workers.fetch_sub(1, std::memory_order_relaxed);
+      }
+    };
+    const ActiveWorkerGuard active_guard{opts.live, chunks > 0};
     transport::ParticleStack stack;
     std::uint64_t claimed = 0;
     try
@@ -534,12 +572,23 @@ RunResult Simulation::run(std::uint64_t n_histories,
           break;
         // IS THERE ANY WORK LEFT AT ALL? Not a claim - the counter only ever
         // grows, so a worker that sees it past the end knows no claim of its
-        // own can succeed and may leave without touching the pool. Two things
-        // need this: a run of n = 0 has NO POOL AT ALL, so the wait below
-        // would never end, and at the tail of any run it saves each finished
-        // worker a round trip through a partial it would hand straight back.
+        // own can succeed and may leave without touching the pool or reacting
+        // to an abort/cancel raised after all chunks were already claimed. Two
+        // things need this: a run of n = 0 has NO POOL AT ALL, so the wait
+        // below would never end, and at the tail of any run it saves each
+        // finished worker a round trip through a partial it would hand
+        // straight back.
         if(shared.next_chunk.load(std::memory_order_relaxed) >= chunks)
           break;
+        if(opts.abort != nullptr && opts.abort->load(std::memory_order_relaxed))
+        {
+          const std::lock_guard<std::mutex> lock(shared.mu);
+          shared.stop.store(true, std::memory_order_relaxed);
+          shared.cancel_seen = true;
+          shared.aborted = true;
+          shared.pool_cv.notify_all();
+          break;
+        }
 
         // A PARTIAL FIRST, AND THE CHUNK INDEX SECOND. The order matters and
         // the other one deadlocks: a worker that had claimed an index but
@@ -572,6 +621,23 @@ RunResult Simulation::run(std::uint64_t n_histories,
         // completion and merges - so a cancelled run's master is the left fold
         // of a prefix. Which m it lands on is a race above one thread, and is
         // not supposed to be otherwise.
+        if(shared.next_chunk.load(std::memory_order_relaxed) >= chunks)
+        {
+          const std::lock_guard<std::mutex> lock(shared.mu);
+          shared.free_list.push_back(partial);
+          shared.pool_cv.notify_one();
+          break;
+        }
+        if(opts.abort != nullptr && opts.abort->load(std::memory_order_relaxed))
+        {
+          const std::lock_guard<std::mutex> lock(shared.mu);
+          shared.free_list.push_back(partial);
+          shared.stop.store(true, std::memory_order_relaxed);
+          shared.cancel_seen = true;
+          shared.aborted = true;
+          shared.pool_cv.notify_all();
+          break;
+        }
         if(opts.cancel != nullptr &&
            opts.cancel->load(std::memory_order_relaxed))
         {
@@ -589,8 +655,20 @@ RunResult Simulation::run(std::uint64_t n_histories,
           shared.pool_cv.notify_one();
           break;
         }
+        if(opts.live != nullptr)
+          opts.live->chunks_claimed.fetch_add(1, std::memory_order_relaxed);
 
-        transport_chunk(*partial, claimed, stack);
+        if(!transport_chunk(*partial, claimed, stack))
+        {
+          const std::lock_guard<std::mutex> lock(shared.mu);
+          partial->clear();
+          shared.free_list.push_back(partial);
+          shared.stop.store(true, std::memory_order_relaxed);
+          shared.cancel_seen = true;
+          shared.aborted = true;
+          shared.pool_cv.notify_all();
+          break;
+        }
 
         // Park at this chunk's index and then drain from the front for as
         // long as it is present. This is the whole of G2-D7's "serialised
@@ -624,6 +702,9 @@ RunResult Simulation::run(std::uint64_t n_histories,
 
   std::vector<std::thread> spawned;
   spawned.reserve(workers - 1);
+  if(opts.live != nullptr)
+    opts.live->active_workers.store(chunks > 0 ? workers : 0u,
+                                    std::memory_order_relaxed);
   try
   {
     for(unsigned i = 1; i < workers; ++i)
@@ -641,6 +722,8 @@ RunResult Simulation::run(std::uint64_t n_histories,
     }
     for(std::thread &t : spawned)
       t.join();
+    if(opts.live != nullptr)
+      opts.live->active_workers.store(0, std::memory_order_relaxed);
     throw;
   }
   worker(); // the calling thread IS worker 0 (G2-D6)
@@ -654,20 +737,27 @@ RunResult Simulation::run(std::uint64_t n_histories,
 
   // Every claimed chunk completes and parks, and whoever parks the front
   // drains it and everything contiguous above it, so a run that did not fail
-  // has nothing left pending. Checked rather than assumed: what it would
-  // otherwise hide is a run quietly reporting fewer histories than it
-  // transported.
-  if(!shared.pending.empty())
+  // has nothing left pending. When cooperatively aborted, incomplete chunks are
+  // never parked and higher-indexed completed chunks still in `pending` are
+  // discarded rather than merged out of order.
+  if(shared.aborted)
+  {
+    shared.pending.clear();
+  }
+  else if(!shared.pending.empty())
+  {
     throw std::logic_error(
         "Simulation::run: the reduction finished with completed chunks still "
         "unmerged - the ordered drain lost a chunk");
+  }
 
   RunResult r;
   r.histories = shared.histories_done;
   r.histories_requested = n_histories;
-  // Stopped short is the definition, rather than "a cancel was seen": a cancel
-  // raised after the last chunk was already claimed changes nothing about the
-  // run, and reporting a complete run as cancelled would make
+  // Stopped short is the definition, rather than "a cancel was seen" or "an
+  // abort was seen": a cancel or abort raised after the last chunk was already
+  // claimed (or on a zero-history run) changes nothing if every history
+  // finished, and reporting a complete run as cancelled would make
   // `histories == histories_requested` and `cancelled` disagree.
   r.cancelled = shared.histories_done < n_histories;
   r.chunk = opts.chunk;

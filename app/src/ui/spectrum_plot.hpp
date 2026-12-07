@@ -30,7 +30,7 @@ namespace nse::app
 // switches rather than decisions: a flux spectrum spans decades and wants a log
 // axis, and a bin no history reached is a real answer a log axis cannot place.
 bool begin_spectrum_plot(const char *id, const char *y_label, bool log_x,
-                         bool log_y);
+                         bool log_y, float min_height = 0.0f);
 
 // One series inside a plot the caller has begun: the staircase over the edges
 // the invariants carry, and the error bars at the bin centres.

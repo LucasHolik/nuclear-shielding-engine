@@ -1,16 +1,18 @@
 #include "ui/results_panel.hpp"
 
-#include "file_model.hpp"
+#include "edit_model.hpp"
 #include "results_view.hpp"
 #include "run_controller.hpp"
+#include "ui/edit_widgets.hpp"
 #include "ui/spectrum_plot.hpp"
+#include "ui/theme.hpp"
 
 #include <imgui.h>
 #include <implot.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
-#include <vector>
 
 namespace nse::app
 {
@@ -20,90 +22,243 @@ namespace
 
 using transport::ParticleType;
 
-// The three species a scenario tallies, in the order every writer in this
-// project lists them - `write_report`'s, `write_summary_csv`'s and the cell
-// table's - so a user reading the panel and the CSV side by side sees one
-// order.
 struct SpeciesEntry
 {
   const char *name;
   ParticleType species;
 };
 constexpr SpeciesEntry kSpecies[] = {
-    {"photon", ParticleType::photon},
-    {"neutron", ParticleType::neutron},
-    {"electron", ParticleType::electron},
+    {"Photon", ParticleType::photon},
+    {"Neutron", ParticleType::neutron},
+    {"Electron", ParticleType::electron},
 };
 constexpr int kSpeciesCount = static_cast<int>(std::size(kSpecies));
 
-// A table cell holding one measured-or-not number. The DECISION is the
-// view-model's (`format_value` renders a dash, "inf" or the number); this puts
-// the text in a column.
-void value_cell(const Value &value, int precision = 4)
+void value_cell(const Value &value, ImFont *mono_font, int precision = 4)
 {
   ImGui::TableNextColumn();
+  if(mono_font != nullptr)
+    ImGui::PushFont(mono_font);
   ImGui::TextUnformatted(format_value(value, precision).c_str());
+  if(mono_font != nullptr)
+    ImGui::PopFont();
 }
 
-// ASCII only, like every other panel in this app: ImGui's default font is
-// built with GetGlyphRangesDefault() (0x20-0xFF), so anything above Latin-1
-// renders as the fallback glyph.
-void draw_cell_table(const ResultsView &view)
+void draw_overview_tab(const ResultsView &view, const UiFonts &fonts)
 {
-  constexpr ImGuiTableFlags kFlags =
-      ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-      ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollX;
-  if(ImGui::BeginTable("deposition", 8, kFlags))
+  ImGui::SeparatorText("Run summary");
+  if(begin_form_table("##results_run_meta"))
   {
-    ImGui::TableSetupColumn("cell");
-    ImGui::TableSetupColumn("label");
-    ImGui::TableSetupColumn("material");
-    ImGui::TableSetupColumn("volume cm3");
-    ImGui::TableSetupColumn("deposited MeV/hist");
-    ImGui::TableSetupColumn("R");
-    ImGui::TableSetupColumn("FOM");
-    ImGui::TableSetupColumn("max score");
+    form_label("Scenario");
+    ImGui::TextWrapped("%s", view.scenario_name.c_str());
+
+    form_label("Status");
+    ImGui::TextUnformatted(view.state_name);
+
+    const std::uint64_t done = view.summary.available
+                                   ? view.summary.histories
+                                   : view.progress.histories_done;
+    const std::uint64_t req = view.summary.available
+                                  ? view.summary.histories_requested
+                                  : view.progress.histories_requested;
+    const double secs =
+        view.summary.available ? view.summary.seconds : view.progress.seconds;
+    form_label("Histories");
+    if(fonts.mono != nullptr)
+      ImGui::PushFont(fonts.mono);
+    ImGui::TextWrapped("%llu / %llu%s", static_cast<unsigned long long>(done),
+                       static_cast<unsigned long long>(req),
+                       (view.summary.available && view.summary.cancelled)
+                           ? " (stopped short)"
+                           : "");
+    if(fonts.mono != nullptr)
+      ImGui::PopFont();
+
+    form_label("Elapsed time");
+    if(fonts.mono != nullptr)
+      ImGui::PushFont(fonts.mono);
+    ImGui::TextUnformatted(format_duration(secs).c_str());
+    if(fonts.mono != nullptr)
+      ImGui::PopFont();
+
+    if(view.summary.available)
+    {
+      form_label("Chunk / threads");
+      if(fonts.mono != nullptr)
+        ImGui::PushFont(fonts.mono);
+      ImGui::Text("%llu / %u",
+                  static_cast<unsigned long long>(view.summary.chunk),
+                  view.summary.threads);
+      if(fonts.mono != nullptr)
+        ImGui::PopFont();
+    }
+    ImGui::EndTable();
+  }
+
+  ImGui::SeparatorText("Energy conservation audit");
+  if(!view.summary.available)
+  {
+    text_wrapped_disabled("Available when the simulation completes.");
+  }
+  else
+  {
+    constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_Borders |
+                                       ImGuiTableFlags_RowBg |
+                                       ImGuiTableFlags_SizingStretchProp;
+    if(ImGui::BeginTable("##energy_audit", 2, kFlags))
+    {
+      ImGui::TableSetupColumn("Quantity (MeV/history)");
+      ImGui::TableSetupColumn("Value");
+      ImGui::TableHeadersRow();
+
+      const auto row = [&](const char *name, double val, bool sci) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(name);
+        ImGui::TableNextColumn();
+        if(fonts.mono != nullptr)
+          ImGui::PushFont(fonts.mono);
+        if(sci)
+          ImGui::Text("%.3e", val);
+        else
+          ImGui::Text("%.5g", val);
+        if(fonts.mono != nullptr)
+          ImGui::PopFont();
+      };
+      row("Mean source energy", view.summary.mean_source_energy, false);
+      row("Mean Q released", view.summary.mean_q_released, false);
+      row("Mean deposited energy", view.summary.mean_deposited_energy, false);
+      row("Mean escaped energy", view.summary.mean_escaped_energy, false);
+      row("Energy balance residual", view.summary.energy_balance_residual,
+          true);
+      ImGui::EndTable();
+    }
+  }
+
+  ImGui::SeparatorText("Headline cell doses & deposition");
+  constexpr ImGuiTableFlags kDoseFlags =
+      ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+      ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
+  if(ImGui::BeginTable("##headline_doses", 5, kDoseFlags))
+  {
+    ImGui::TableSetupColumn("Cell");
+    ImGui::TableSetupColumn("Deposited (MeV/hist)");
+    ImGui::TableSetupColumn("Photon dose");
+    ImGui::TableSetupColumn("Neutron dose");
+    ImGui::TableSetupColumn("Electron dose");
     ImGui::TableHeadersRow();
+
     for(const CellRow &cell : view.cells)
     {
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
-      ImGui::Text("%zu", cell.index);
-      ImGui::TableNextColumn();
-      ImGui::TextUnformatted(cell.label.c_str());
-      ImGui::TableNextColumn();
-      ImGui::TextUnformatted(cell.material.c_str());
-      ImGui::TableNextColumn();
-      ImGui::Text("%.4g", cell.volume_cm3);
-      if(!cell.deposition_available)
+      ImGui::TextUnformatted(
+          cell.label.empty() ? ("Cell " + std::to_string(cell.index)).c_str()
+                             : cell.label.c_str());
+      if(cell.deposition_available)
       {
-        // A TALLY THAT IS OFF SAYS "off" AND NEVER 0 (G5c-D8). The flag is the
-        // snapshot's, carried here for exactly this row.
-        for(int i = 0; i < 4; ++i)
-        {
-          ImGui::TableNextColumn();
-          ImGui::TextUnformatted("off");
-        }
-        continue;
+        value_cell(cell.deposited_MeV, fonts.mono);
       }
-      value_cell(cell.deposited_MeV);
-      value_cell(cell.relative_error);
-      value_cell(cell.figure_of_merit);
-      value_cell(cell.max_score);
+      else
+      {
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("off");
+      }
+
+      for(const ParticleType sp :
+          {ParticleType::photon, ParticleType::neutron, ParticleType::electron})
+      {
+        const CellSpecies &here = cell.species(sp);
+        ImGui::TableNextColumn();
+        if(!here.enabled)
+        {
+          ImGui::TextDisabled("off");
+        }
+        else if(here.dose_available)
+        {
+          if(fonts.mono != nullptr)
+            ImGui::PushFont(fonts.mono);
+          ImGui::TextUnformatted(format_value(here.dose).c_str());
+          if(fonts.mono != nullptr)
+            ImGui::PopFont();
+          if(!here.dose_table.empty())
+            ImGui::SetItemTooltip("Folded with %s", here.dose_table.c_str());
+        }
+        else
+        {
+          ImGui::TextDisabled("not folded");
+        }
+      }
     }
     ImGui::EndTable();
   }
 }
 
-void draw_flux_table(const ResultsView &view)
+void draw_cell_table(const ResultsView &view, const UiFonts &fonts)
 {
   constexpr ImGuiTableFlags kFlags =
       ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-      ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollX;
+      ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
+  if(ImGui::BeginTable("deposition", 8, kFlags))
+  {
+    ImGui::TableSetupColumn("Cell");
+    ImGui::TableSetupColumn("Label");
+    ImGui::TableSetupColumn("Material");
+    ImGui::TableSetupColumn("Volume (cm^3)");
+    ImGui::TableSetupColumn("Deposited (MeV/hist)");
+    ImGui::TableSetupColumn("Rel. error");
+    ImGui::TableSetupColumn("FOM");
+    ImGui::TableSetupColumn("Max score");
+    ImGui::TableHeadersRow();
+    for(const CellRow &cell : view.cells)
+    {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      if(fonts.mono != nullptr)
+        ImGui::PushFont(fonts.mono);
+      ImGui::Text("%zu", cell.index);
+      if(fonts.mono != nullptr)
+        ImGui::PopFont();
+
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(cell.label.c_str());
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(cell.material.c_str());
+
+      ImGui::TableNextColumn();
+      if(fonts.mono != nullptr)
+        ImGui::PushFont(fonts.mono);
+      ImGui::Text("%.4g", cell.volume_cm3);
+      if(fonts.mono != nullptr)
+        ImGui::PopFont();
+
+      if(!cell.deposition_available)
+      {
+        for(int i = 0; i < 4; ++i)
+        {
+          ImGui::TableNextColumn();
+          ImGui::TextDisabled("off");
+        }
+        continue;
+      }
+      value_cell(cell.deposited_MeV, fonts.mono);
+      value_cell(cell.relative_error, fonts.mono);
+      value_cell(cell.figure_of_merit, fonts.mono);
+      value_cell(cell.max_score, fonts.mono);
+    }
+    ImGui::EndTable();
+  }
+}
+
+void draw_flux_table(const ResultsView &view, const UiFonts &fonts)
+{
+  constexpr ImGuiTableFlags kFlags =
+      ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+      ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
   if(!ImGui::BeginTable("flux", 2 + 2 * kSpeciesCount, kFlags))
     return;
-  ImGui::TableSetupColumn("cell");
-  ImGui::TableSetupColumn("label");
+  ImGui::TableSetupColumn("Cell");
+  ImGui::TableSetupColumn("Label");
   for(const SpeciesEntry &entry : kSpecies)
   {
     ImGui::TableSetupColumn((std::string(entry.name) + " flux").c_str());
@@ -114,7 +269,12 @@ void draw_flux_table(const ResultsView &view)
   {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
+    if(fonts.mono != nullptr)
+      ImGui::PushFont(fonts.mono);
     ImGui::Text("%zu", cell.index);
+    if(fonts.mono != nullptr)
+      ImGui::PopFont();
+
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(cell.label.c_str());
     for(const SpeciesEntry &entry : kSpecies)
@@ -123,22 +283,27 @@ void draw_flux_table(const ResultsView &view)
       if(!here.enabled)
       {
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted("off");
+        ImGui::TextDisabled("off");
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted("off");
+        ImGui::TextDisabled("off");
         continue;
       }
-      value_cell(here.integrated_flux);
+      value_cell(here.integrated_flux, fonts.mono);
       ImGui::TableNextColumn();
-      // "not folded" IS NOT A DOSE OF ZERO. A tally with no dose table named
-      // reports a spectrum and nothing else, which the view-model says with a
-      // flag rather than with a number.
       if(here.dose_available)
+      {
+        if(fonts.mono != nullptr)
+          ImGui::PushFont(fonts.mono);
         ImGui::TextUnformatted(format_value(here.dose).c_str());
+        if(fonts.mono != nullptr)
+          ImGui::PopFont();
+      }
       else
-        ImGui::TextUnformatted("not folded");
+      {
+        ImGui::TextDisabled("not folded");
+      }
       if(here.dose_available && !here.dose_table.empty())
-        ImGui::SetItemTooltip("folded with %s", here.dose_table.c_str());
+        ImGui::SetItemTooltip("Folded with %s", here.dose_table.c_str());
     }
   }
   ImGui::EndTable();
@@ -148,141 +313,164 @@ void draw_spectrum(const SpectrumView &spectrum, bool log_x, bool log_y)
 {
   if(!spectrum.enabled)
   {
-    ImGui::TextUnformatted("This tally is switched off in the scenario.");
+    text_wrapped_disabled("This flux tally is switched off in the scenario.");
     return;
   }
   if(!spectrum.binned)
   {
-    // A one-bin total-flux tally is a real tally with no energy axis; the
-    // number is in the table above and there is no picture to draw.
-    ImGui::TextUnformatted("This tally has no energy bins - see the flux "
-                           "column above.");
+    text_wrapped_disabled("This tally has no energy bins - see the Cell "
+                          "Tallies tab for total flux.");
     return;
   }
-  // THROUGH THE ONE DRAWING UNIT (Phase 9 F-D10), which the Heatmap panel's
-  // selected voxel also goes through. The y label stays this panel's, because
-  // what a spectrum is OF is the tally's.
-  if(!begin_spectrum_plot("##spectrum", "flux /cm^2/history", log_x, log_y))
+  if(!begin_spectrum_plot("##spectrum", "flux /cm^2/history", log_x, log_y,
+                          240.0f * ui_scale()))
     return;
   for(const SpectrumSeries &series : spectrum.cells)
   {
     const std::string label = series.label.empty()
-                                  ? ("cell " + std::to_string(series.cell))
+                                  ? ("Cell " + std::to_string(series.cell))
                                   : series.label;
     plot_spectrum_series(label.c_str(), series);
   }
   end_spectrum_plot();
 }
 
-void draw_energy_balance(const RunSummary &summary)
-{
-  if(!summary.available)
-  {
-    // THE AUDIT IS THE DRIVER'S AND ARRIVES ONLY WITH A RunResult - no
-    // observer is ever handed it - so a run still going, or one that threw,
-    // has none rather than a stale one.
-    ImGui::TextUnformatted("energy audit: available when the run completes.");
-    return;
-  }
-  ImGui::Text("energy audit (MeV/history): source %.4g | q released %.4g | "
-              "deposited %.4g | escaped %.4g",
-              summary.mean_source_energy, summary.mean_q_released,
-              summary.mean_deposited_energy, summary.mean_escaped_energy);
-  ImGui::Text("residual %.3e | %llu of %llu histories in %s at chunk %llu, "
-              "%u threads%s",
-              summary.energy_balance_residual,
-              static_cast<unsigned long long>(summary.histories),
-              static_cast<unsigned long long>(summary.histories_requested),
-              format_duration(summary.seconds).c_str(),
-              static_cast<unsigned long long>(summary.chunk), summary.threads,
-              summary.cancelled ? " (stopped short)" : "");
-}
-
 } // namespace
 
-bool ResultsPanel::draw(RunController &controller)
+bool ResultsPanel::draw(const EditModel &model, const RunController &controller,
+                        const UiFonts &fonts, bool *export_requested,
+                        bool *p_open)
 {
-  if(!ImGui::Begin("Results"))
+  if(p_open != nullptr && !*p_open)
+    return false;
+  if(!ImGui::Begin("Results", p_open))
   {
     ImGui::End();
     return false;
   }
 
-  // ONE CALL, AND EVERY NUMBER BELOW COMES OUT OF IT. The frame and the
-  // invariants are a pair the controller resets together (G5c-D4), so this
-  // cannot draw one run's numbers under another run's labels.
+  const ThemeColors &c = theme_colors();
+  const LiveRunView live = controller.live_view(model.scenario());
   const ResultsView view =
       results_view(controller.invariants(), controller.frame(),
-                   controller.state(), controller.result());
+                   controller.state(), controller.result(), live);
 
-  if(!view.available)
+  // Header bar with Export CSV button.
+  constexpr ImGuiTableFlags kHeaderFlags = ImGuiTableFlags_SizingStretchProp;
+  if(ImGui::BeginTable("##results_header", 2, kHeaderFlags))
   {
-    ImGui::TextWrapped("No results yet - press Run in the Run panel.");
+    ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 0.0f);
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    if(fonts.semibold != nullptr)
+      ImGui::PushFont(fonts.semibold);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextWrapped("%s",
+                       view.available ? view.scenario_name.c_str() : "Results");
+    if(fonts.semibold != nullptr)
+      ImGui::PopFont();
+
+    ImGui::TableNextColumn();
+    ImGui::BeginDisabled(!controller.can_export());
+    if(ImGui::Button("Export CSV...") && export_requested != nullptr)
+      *export_requested = true;
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip(controller.can_export()
+                              ? "Export summary, cell deposition, spectra, "
+                                "mesh slice, and tracks "
+                                "CSV files."
+                              : "Available once a simulation completes.");
+    ImGui::EndTable();
+  }
+
+  ImGui::Separator();
+
+  if(view.stale)
+  {
+    draw_stale_banner(
+        "Results are out of date - scenario has changed since this run.");
+  }
+
+  if(view.in_flight && (!view.available || !view.measured))
+  {
+    const char *headline =
+        view.state == RunState::compiling
+            ? "Compiling scenario..."
+            : (view.state == RunState::cancelling
+                   ? "Simulation stopping at next history boundary..."
+                   : "Simulation running - awaiting first completed chunk...");
+    text_wrapped_colored(c.accent, "%s", headline);
+    ImGui::Spacing();
+    if(fonts.mono != nullptr)
+      ImGui::PushFont(fonts.mono);
+    ImGui::TextWrapped(
+        "Simulated: %llu   Active workers: %u   Elapsed: %s",
+        static_cast<unsigned long long>(view.histories_simulated),
+        view.active_workers,
+        format_duration(view.live_elapsed_seconds).c_str());
+    if(fonts.mono != nullptr)
+      ImGui::PopFont();
     ImGui::End();
     return true;
   }
 
-  ImGui::TextWrapped("Scenario '%s' (%s)", view.scenario_name.c_str(),
-                     view.state_name);
-  if(view.partial)
-    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s",
-                       "The run failed. These numbers are how far it got, not "
-                       "a result.");
-  if(!view.measured)
-    ImGui::TextWrapped("No history has merged yet - every number below is "
-                       "still a dash rather than a zero.");
-
-  draw_energy_balance(view.summary);
-
-  ImGui::Separator();
-  ImGui::TextUnformatted("per-cell deposition");
-  draw_cell_table(view);
-  ImGui::TextUnformatted("per-cell flux and dose");
-  draw_flux_table(view);
-
-  ImGui::Separator();
-  ImGui::SetNextItemWidth(140.0f);
-  ImGui::Combo("spectrum", &species_,
-               "photon\0neutron\0electron\0"); // kSpecies' own order
-  ImGui::SameLine();
-  ImGui::Checkbox("log x", &log_x_);
-  ImGui::SameLine();
-  ImGui::Checkbox("log y", &log_y_);
-  ImGui::SameLine();
-  ImGui::TextUnformatted("| error bars are the tally's own R");
-
-  // --- the export ----------------------------------------------------------
-  //
-  // Drawn before the plot because the plot takes the rest of the window.
-  ImGui::Separator();
-  ImGui::SetNextItemWidth(-160.0f);
-  ImGui::InputTextWithHint("##export_dir", "directory for the CSV export",
-                           export_dir_.data(), export_dir_.size());
-  ImGui::SameLine();
-  // GREYED ON THE SAME QUERY THE REFUSAL USES (G5c-D6). The refusal is the
-  // safety property - the engine's writers read the master tallies with no
-  // lock - and this is only the affordance: pressing it anyway is answered
-  // with a message, not a race.
-  ImGui::BeginDisabled(!controller.can_export());
-  if(ImGui::Button("Export CSV"))
+  if(!view.available)
   {
-    const CsvExport wrote =
-        controller.export_results(path_from_text(export_dir_.data()));
-    export_ok_ = wrote.ok;
-    export_message_ = wrote.ok ? "wrote " + std::to_string(wrote.files.size()) +
-                                     " files to " + path_text(wrote.directory)
-                               : wrote.message;
+    text_wrapped_disabled(
+        "No results yet - press Run in the toolbar to start a simulation.");
+    ImGui::End();
+    return true;
   }
-  ImGui::EndDisabled();
-  ImGui::SetItemTooltip("The same files `nse_cli run --csv` writes, for the "
-                        "mesh plane this app is showing.");
-  if(!export_message_.empty())
-    ImGui::TextColored(export_ok_ ? ImVec4(0.55f, 0.9f, 0.55f, 1.0f)
-                                  : ImVec4(1.0f, 0.55f, 0.45f, 1.0f),
-                       "%s", export_message_.c_str());
 
-  const int selected = species_ < 0 || species_ >= kSpeciesCount ? 0 : species_;
-  draw_spectrum(view.spectrum(kSpecies[selected].species), log_x_, log_y_);
+  if(view.partial)
+  {
+    text_wrapped_colored(c.error_red,
+                         "The run failed. These numbers show progress recorded "
+                         "before failure, not a complete result.");
+  }
+  if(!view.measured)
+  {
+    text_wrapped_disabled(
+        "No histories completed yet - unmeasured values appear as '-'.");
+  }
+
+  if(ImGui::BeginTabBar("ResultsSubTabs"))
+  {
+    if(ImGui::BeginTabItem("Overview"))
+    {
+      draw_overview_tab(view, fonts);
+      ImGui::EndTabItem();
+    }
+    if(ImGui::BeginTabItem("Cell Tallies"))
+    {
+      ImGui::SeparatorText("Per-cell energy deposition");
+      draw_cell_table(view, fonts);
+      ImGui::Spacing();
+      ImGui::SeparatorText("Per-cell flux and folded dose");
+      draw_flux_table(view, fonts);
+      ImGui::EndTabItem();
+    }
+    if(ImGui::BeginTabItem("Spectra"))
+    {
+      const float scale = ui_scale();
+      const float avail = ImGui::GetContentRegionAvail().x;
+      ImGui::SetNextItemWidth(140.0f * scale);
+      ImGui::Combo("Species", &species_, "Photon\0Neutron\0Electron\0");
+      if(avail >= 360.0f * scale)
+        ImGui::SameLine();
+      ImGui::Checkbox("log x", &log_x_);
+      ImGui::SameLine();
+      ImGui::Checkbox("log y", &log_y_);
+      help_marker("Error bars show each tally bin's relative uncertainty (R).");
+
+      const int selected =
+          species_ < 0 || species_ >= kSpeciesCount ? 0 : species_;
+      draw_spectrum(view.spectrum(kSpecies[selected].species), log_x_, log_y_);
+      ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
+  }
 
   ImGui::End();
   return true;

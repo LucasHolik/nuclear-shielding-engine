@@ -465,7 +465,7 @@ bool SceneView::render(ViewportTarget target, const CameraFrame &frame)
     // THE TRACK PASS NEEDS BLENDING, which the wireframe pass above
     // deliberately does not have. It is enabled here and put back with
     // everything else below, so ImGui still draws into the state it expects.
-    if(track_vertex_count_ > 0)
+    if(track_visible_ && track_vertex_count_ > 0)
     {
       glEnable(GL_BLEND);
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

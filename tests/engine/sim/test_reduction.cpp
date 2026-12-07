@@ -45,10 +45,12 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -825,6 +827,371 @@ TEST_CASE("a throwing run has no results and leaves the master half a run",
   REQUIRE_THROWS_AS(run_source_arm(w, source, kHistories, opts),
                     std::runtime_error);
   REQUIRE(w.transmission.results().count() == 2 * kChunk);
+}
+
+TEST_CASE("live counters track intra-chunk histories and chunk merges "
+          "monotonically",
+          "[sim][reduction][live][threads]")
+{
+  constexpr std::uint64_t kRunHistories = 512;
+  constexpr std::uint64_t kRunChunk = 64;
+  constexpr unsigned kThreads = 4;
+
+  sim::LiveCounters live;
+  Wiring w;
+  sim::RunOptions opts;
+  opts.chunk = kRunChunk;
+  opts.threads = kThreads;
+  opts.live = &live;
+
+  std::atomic<bool> done{false};
+  std::string failure;
+  std::thread reader([&] {
+    sim::LiveProgress prev{};
+    bool has_prev = false;
+    while(!done.load(std::memory_order_acquire))
+    {
+      const sim::LiveProgress snap = live.snapshot();
+      if(snap.histories_simulated > kRunHistories ||
+         snap.histories_merged > kRunHistories || snap.chunks_claimed > 8 ||
+         snap.chunks_merged > 8 || snap.active_workers > kThreads ||
+         (snap.histories_requested != 0 &&
+          snap.histories_requested != kRunHistories) ||
+         (snap.chunks_total != 0 && snap.chunks_total != 8))
+      {
+        failure = "live counter exceeded run bounds";
+        break;
+      }
+      if(snap.histories_simulated < snap.histories_merged ||
+         snap.chunks_claimed < snap.chunks_merged)
+      {
+        failure = "merged counter exceeded simulated/claimed counter";
+        break;
+      }
+      if(has_prev && (snap.histories_simulated < prev.histories_simulated ||
+                      snap.histories_merged < prev.histories_merged ||
+                      snap.chunks_claimed < prev.chunks_claimed ||
+                      snap.chunks_merged < prev.chunks_merged))
+      {
+        failure = "live counter moved backwards";
+        break;
+      }
+      prev = snap;
+      has_prev = true;
+      std::this_thread::yield();
+    }
+  });
+
+  const sim::RunResult r = run_arm(w, kRunHistories, opts);
+  done.store(true, std::memory_order_release);
+  reader.join();
+
+  INFO(failure);
+  REQUIRE(failure.empty());
+
+  REQUIRE(r.histories == kRunHistories);
+  const sim::LiveProgress final_snap = live.snapshot();
+  REQUIRE(final_snap.histories_simulated == kRunHistories);
+  REQUIRE(final_snap.histories_merged == kRunHistories);
+  REQUIRE(final_snap.histories_requested == kRunHistories);
+  REQUIRE(final_snap.chunks_claimed == 8);
+  REQUIRE(final_snap.chunks_merged == 8);
+  REQUIRE(final_snap.chunks_total == 8);
+  REQUIRE(final_snap.active_workers == 0);
+
+  Wiring plain;
+  sim::RunOptions plain_opts;
+  plain_opts.chunk = kRunChunk;
+  plain_opts.threads = kThreads;
+  run_arm(plain, kRunHistories, plain_opts);
+  require_same_tallies(w, plain);
+}
+
+TEST_CASE("intra-chunk progress updates before the first chunk merges",
+          "[sim][reduction][live][threads]")
+{
+  // Use a non-const coordinator passed by pointer so emit() stays const
+  // without adding `mutable` in engine/.
+  struct GateState
+  {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool entered = false;
+    bool allow = false;
+  };
+  class CoordinatedSource final : public transport::Source
+  {
+  public:
+    CoordinatedSource(const transport::Source &inner, GateState *state)
+        : inner_(inner), state_(state)
+    {}
+
+    transport::Particle emit(random::Rng &rng,
+                             std::uint64_t history) const override
+    {
+      if(history == 5)
+      {
+        std::unique_lock<std::mutex> lock(state_->mu);
+        state_->entered = true;
+        state_->cv.notify_all();
+        state_->cv.wait(lock, [this] { return state_->allow; });
+      }
+      return inner_.emit(rng, history);
+    }
+
+  private:
+    const transport::Source &inner_;
+    GateState *state_;
+  };
+
+  const Slab &s = slab();
+  GateState state;
+  CoordinatedSource source(s.source(), &state);
+  sim::LiveCounters live;
+  Wiring w;
+  sim::RunOptions opts;
+  opts.chunk = 64;
+  opts.threads = 1;
+  opts.live = &live;
+
+  sim::RunResult r;
+  std::thread runner([&] { r = run_source_arm(w, source, 64, opts); });
+
+  {
+    std::unique_lock<std::mutex> lock(state.mu);
+    state.cv.wait(lock, [&] { return state.entered; });
+  }
+
+  const sim::LiveProgress mid = live.snapshot();
+  REQUIRE(mid.histories_simulated == 5);
+  REQUIRE(mid.histories_merged == 0);
+  REQUIRE(mid.histories_requested == 64);
+  REQUIRE(mid.chunks_claimed == 1);
+  REQUIRE(mid.chunks_merged == 0);
+  REQUIRE(mid.chunks_total == 1);
+  REQUIRE(mid.active_workers == 1);
+
+  {
+    const std::lock_guard<std::mutex> lock(state.mu);
+    state.allow = true;
+    state.cv.notify_all();
+  }
+  runner.join();
+
+  REQUIRE(r.histories == 64);
+  REQUIRE(r.cancelled == false);
+  const sim::LiveProgress end = live.snapshot();
+  REQUIRE(end.histories_simulated == 64);
+  REQUIRE(end.histories_merged == 64);
+  REQUIRE(end.chunks_claimed == 1);
+  REQUIRE(end.chunks_merged == 1);
+  REQUIRE(end.active_workers == 0);
+
+  // Zero-history runs must not underflow active_workers.
+  Wiring empty;
+  run_arm(empty, 0, opts);
+  const sim::LiveProgress zero_end = live.snapshot();
+  REQUIRE(zero_end.histories_simulated == 0);
+  REQUIRE(zero_end.histories_merged == 0);
+  REQUIRE(zero_end.chunks_total == 0);
+  REQUIRE(zero_end.active_workers == 0);
+}
+
+TEST_CASE("cooperative abort stops mid-chunk without corrupting tallies or "
+          "leaving pending partials",
+          "[sim][reduction][abort][threads]")
+{
+  const Slab &s = slab();
+
+  SECTION("single-thread mid-chunk abort discards incomplete chunk")
+  {
+    class AbortAtHistory final : public transport::Source
+    {
+    public:
+      AbortAtHistory(const transport::Source &inner,
+                     std::atomic<bool> *abort_flag, std::uint64_t trigger)
+          : inner_(inner), abort_flag_(abort_flag), trigger_(trigger)
+      {}
+
+      transport::Particle emit(random::Rng &rng,
+                               std::uint64_t history) const override
+      {
+        if(history == trigger_)
+          abort_flag_->store(true, std::memory_order_relaxed);
+        return inner_.emit(rng, history);
+      }
+
+    private:
+      const transport::Source &inner_;
+      std::atomic<bool> *abort_flag_;
+      std::uint64_t trigger_;
+    };
+
+    std::atomic<bool> abort_flag{false};
+    AbortAtHistory source(s.source(), &abort_flag, 10);
+    sim::LiveCounters live;
+    Recorder rec;
+    Wiring w;
+    sim::RunOptions opts;
+    opts.chunk = 64;
+    opts.threads = 1;
+    opts.abort = &abort_flag;
+    opts.live = &live;
+    opts.observer = &rec;
+    opts.observer_interval_seconds = 0.0;
+
+    const sim::RunResult r = run_source_arm(w, source, 128, opts);
+    REQUIRE(r.cancelled == true);
+    REQUIRE(r.histories == 0);
+    REQUIRE(w.transmission.results().count() == 0);
+    REQUIRE(w.mesh.settled());
+    REQUIRE(w.mesh.voxel_results(0).count() == 0);
+    const sim::LiveProgress end = live.snapshot();
+    REQUIRE(end.histories_simulated == 11);
+    REQUIRE(end.histories_merged == 0);
+    REQUIRE(end.chunks_merged == 0);
+    REQUIRE(end.active_workers == 0);
+    REQUIRE(rec.seen.size() == 1);
+    REQUIRE(rec.seen.back().histories_done == 0);
+    REQUIRE(rec.seen.back().cancelled == true);
+  }
+
+  SECTION("multi-thread abort with parked higher chunks discards pending "
+          "partials cleanly")
+  {
+    class ParkedPendingAbort final : public transport::Source
+    {
+    public:
+      ParkedPendingAbort(const transport::Source &inner,
+                         std::atomic<bool> *abort_flag,
+                         const sim::LiveCounters *live)
+          : inner_(inner), abort_flag_(abort_flag), live_(live)
+      {}
+
+      transport::Particle emit(random::Rng &rng,
+                               std::uint64_t history) const override
+      {
+        if(history == 5)
+        {
+          // Hold chunk 0 so workers 1..3 finish higher chunks and park them
+          // in shared.pending before abort is raised.
+          while(live_->histories_simulated.load(std::memory_order_relaxed) < 32)
+          {
+            std::this_thread::yield();
+          }
+          abort_flag_->store(true, std::memory_order_relaxed);
+        }
+        return inner_.emit(rng, history);
+      }
+
+    private:
+      const transport::Source &inner_;
+      std::atomic<bool> *abort_flag_;
+      const sim::LiveCounters *live_;
+    };
+
+    std::atomic<bool> abort_flag{false};
+    sim::LiveCounters live;
+    ParkedPendingAbort source(s.source(), &abort_flag, &live);
+    Wiring w;
+    sim::RunOptions opts;
+    opts.chunk = 16;
+    opts.threads = 4;
+    opts.abort = &abort_flag;
+    opts.live = &live;
+
+    const sim::RunResult r = run_source_arm(w, source, 256, opts);
+    REQUIRE(r.cancelled == true);
+    REQUIRE(r.histories == 0);
+    REQUIRE(w.transmission.results().count() == 0);
+    REQUIRE(live.snapshot().histories_merged == 0);
+    REQUIRE(live.snapshot().active_workers == 0);
+  }
+
+  SECTION("multi-thread abort after prefix merge preserves exact prefix "
+          "tallies")
+  {
+    class PostMergeAbort final : public transport::Source
+    {
+    public:
+      PostMergeAbort(const transport::Source &inner,
+                     std::atomic<bool> *abort_flag,
+                     const sim::LiveCounters *live)
+          : inner_(inner), abort_flag_(abort_flag), live_(live)
+      {}
+
+      transport::Particle emit(random::Rng &rng,
+                               std::uint64_t history) const override
+      {
+        if(history == 21)
+        {
+          while(live_->chunks_merged.load(std::memory_order_relaxed) < 1)
+          {
+            std::this_thread::yield();
+          }
+          abort_flag_->store(true, std::memory_order_relaxed);
+        }
+        return inner_.emit(rng, history);
+      }
+
+    private:
+      const transport::Source &inner_;
+      std::atomic<bool> *abort_flag_;
+      const sim::LiveCounters *live_;
+    };
+
+    std::atomic<bool> abort_flag{false};
+    sim::LiveCounters live;
+    PostMergeAbort source(s.source(), &abort_flag, &live);
+    Wiring w;
+    sim::RunOptions opts;
+    opts.chunk = 16;
+    opts.threads = 4;
+    opts.abort = &abort_flag;
+    opts.live = &live;
+
+    const sim::RunResult r = run_source_arm(w, source, 256, opts);
+    REQUIRE(r.cancelled == true);
+    REQUIRE(r.histories >= 16);
+    REQUIRE(r.histories < 256);
+    REQUIRE(r.histories % 16 == 0);
+    REQUIRE(live.snapshot().histories_merged == r.histories);
+    REQUIRE(live.snapshot().active_workers == 0);
+
+    Wiring ref;
+    sim::RunOptions ref_opts;
+    ref_opts.chunk = 16;
+    ref_opts.threads = 1;
+    const sim::RunResult rr = run_arm(ref, r.histories, ref_opts);
+    REQUIRE(rr.mean_deposited_energy == r.mean_deposited_energy);
+    require_same_tallies(w, ref);
+  }
+
+  SECTION("zero-history run with pre-set abort returns histories == 0 and "
+          "cancelled == false")
+  {
+    std::atomic<bool> abort_flag{true};
+    sim::LiveCounters live;
+    Recorder rec;
+    Wiring w;
+    sim::RunOptions opts;
+    opts.chunk = 64;
+    opts.threads = 4;
+    opts.abort = &abort_flag;
+    opts.live = &live;
+    opts.observer = &rec;
+    opts.observer_interval_seconds = 0.0;
+
+    const sim::RunResult r = run_arm(w, 0, opts);
+    REQUIRE(r.histories == 0);
+    REQUIRE(r.histories_requested == 0);
+    REQUIRE(r.cancelled == false);
+    REQUIRE(w.transmission.results().count() == 0);
+    REQUIRE(live.snapshot().active_workers == 0);
+    REQUIRE(rec.seen.size() == 1);
+    REQUIRE(rec.seen.back().histories_done == 0);
+    REQUIRE(rec.seen.back().cancelled == false);
+  }
 }
 
 #endif // NSE_TEST_DATA_DIR

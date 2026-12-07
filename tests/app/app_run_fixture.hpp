@@ -65,6 +65,25 @@ compile_cask(const nse::sim::Scenario &scenario)
   return nse::sim::compile(scenario, repo_data());
 }
 
+// Poll until background compilation finishes (leaves RunState::compiling),
+// transitioning to running, finished, failed, or idle. Returns false if the
+// runaway guard expires first.
+inline bool wait_compiling(nse::app::RunController &controller,
+                           double limit_seconds = 60.0)
+{
+  const auto started = std::chrono::steady_clock::now();
+  while(controller.state() == nse::app::RunState::compiling)
+  {
+    controller.poll();
+    std::this_thread::yield();
+    const std::chrono::duration<double> elapsed =
+        std::chrono::steady_clock::now() - started;
+    if(elapsed.count() > limit_seconds)
+      return false;
+  }
+  return true;
+}
+
 // THE FRAME LOOP, WITH THE FRAMES TAKEN OUT: poll until the controller stops
 // being busy, then poll once more so the run's final published snapshot is
 // taken the way a frame would take it.

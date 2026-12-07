@@ -89,3 +89,15 @@ No new open decisions are recorded here yet. Phase 10's remaining open calls (`P
 - **Reason**: Eliminates startup hang interactively so the window and 3D preview appear immediately, while keeping scripted `--autorun --require-drawn` CI smoke runs 100% deterministic.
 - **Decided by**: Lucas (2026-12-04).
 
+### D-008: Immediate GUI Stop via cooperative mid-chunk abort
+
+- **Question**: When the user presses Stop in the GUI, should `RunController::request_stop()` wait for every in-flight chunk via `AsyncRun::request_cancel()`, or abort in-flight chunks at the next history boundary via `AsyncRun::request_abort()` while keeping already-merged chunks?
+- **Context**: Under `D-004` (`threads = 0`, all cores) and `chunk = 1024`, short or moderate scenarios such as `examples/cask.nse` (2,000 histories = 2 chunks) claim all chunks at `t = 0`. With `request_cancel()` polled only between chunk claims (`G2-D8`), Stop had no effect because zero unclaimed chunks remained, so the run continued to 2,000 / 2,000 histories while displaying `"Stopping after current chunk..."`.
+- **Options considered**:
+  - Two-stage Stop: first click waits for in-flight chunks (with updated status text), and a second click / `Force Stop` triggers `request_abort()`.
+  - Smart Stop: immediate `request_abort()` only when all chunks are already claimed; otherwise `request_cancel()` first and `Force Stop` second.
+  - Immediate Stop: route `RunController::request_stop()` through `AsyncRun::request_abort()` unconditionally, stopping workers at the next history boundary and discarding incomplete chunks while keeping every already-merged chunk `0..m-1` as a bit-exact prefix (`V-P9d`), and showing Stopped/Stopped short badges when finished early.
+- **Choice**: Immediate Stop (`RunController::request_stop()` calls `AsyncRun::request_abort()`). Keep `AsyncRun::request_cancel()` and `nse_engine`'s `V-P9d` contract unchanged.
+- **Reason**: Pressing Stop responds within one history on runs of any chunk count or thread count instead of running to completion when all chunks are already claimed, while still preserving every completed prefix chunk identically (`V-P9d`).
+- **Decided by**: Lucas (2026-12-07).
+

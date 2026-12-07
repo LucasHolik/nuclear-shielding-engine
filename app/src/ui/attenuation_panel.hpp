@@ -1,15 +1,13 @@
 #pragma once
 
-// AttenuationPanel: the live Beer-Lambert baseline view (Phase 3's visible
-// deliverable). A dockable ImGui/ImPlot panel that recomputes and replots
-// the closed-form transmission every frame as the user drags controls.
-//
-// It owns only UI state (selected material, energy, thickness, toggles) and
-// depends on the narrow analytic interface: a PresetMaterials list plus the
-// free functions in nse::physics. It never sees DataLibrary or ImPlot
-// arrays from the engine — the engine owns the physics, the panel owns the
-// pixels (Interface Segregation / Dependency Inversion). Split out of Ui so
-// Ui does not grow a second reason to change (SRP).
+// AttenuationPanel: interactive Beer-Lambert transmission and linear
+// attenuation curve calculator with input-keyed curve caching.
+
+#include "attenuation_cache.hpp"
+#include "nse/physics/attenuation.hpp"
+#include "ui/theme.hpp"
+
+#include <string>
 
 namespace nse::app
 {
@@ -19,13 +17,10 @@ class PresetMaterials;
 class AttenuationPanel
 {
 public:
-  // Draw the "Attenuation" window for this frame against `materials`. If
-  // the data failed to load, shows the error string instead of plots.
-  // Returns whether the BODY ran - the coverage counter (G5-D8) counts
-  // bodies rather than calls, because ImGui skips a docked window that is not
-  // the selected tab. The two early returns INSIDE the body are bodies: they
-  // drew the sentence the non-fatal contract requires.
-  bool draw(const PresetMaterials &materials);
+  // Draw the "Attenuation" tool window for this frame against `materials`
+  // (nullable while background loading is in flight).
+  bool draw(const PresetMaterials *materials, const UiFonts &fonts = {},
+            bool *p_open = nullptr);
 
 private:
   int material_index_ = 0;
@@ -36,6 +31,20 @@ private:
   bool show_without_coherent_ = true;
   bool show_with_coherent_ = false;
   int samples_ = 256;
+
+  // Cached curves keyed by AttenuationCacheKey so idle frames avoid
+  // recomputing 3 x 256 physics points every frame.
+  AttenuationCacheKey cached_key_{};
+  const PresetMaterials *cached_materials_ = nullptr;
+  int cached_mu_material_ = -1;
+  bool cache_valid_ = false;
+  bool cache_ok_ = false;
+  std::string cache_error_;
+  double cached_mu_ = 0.0;
+  double cached_mu_rho_ = 0.0;
+  nse::physics::Curve cached_t_without_;
+  nse::physics::Curve cached_t_with_;
+  nse::physics::Curve cached_mu_curve_;
 };
 
 } // namespace nse::app

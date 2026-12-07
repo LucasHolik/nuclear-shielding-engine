@@ -20,6 +20,16 @@ This is the only third-party source committed to the tree. It is generated
 output from the glad generator; the SPDX line covers the generator's template
 (WTFPL/CC0) and the Khronos OpenGL specification data it embeds (Apache-2.0).
 
+## Vendored assets (in this repository)
+
+| Path                                  | What                  | Version | Terms                                                         |
+| ------------------------------------- | --------------------- | ------- | ------------------------------------------------------------- |
+| `app/assets/fonts/Inter-*.ttf`        | Inter UI sans font    | 4.1     | SIL Open Font License 1.1 (`app/assets/fonts/OFL-Inter.txt`)  |
+| `app/assets/fonts/JetBrainsMono-Regular.ttf` | JetBrains Mono font | 2.304 | SIL Open Font License 1.1 (`app/assets/fonts/OFL-JetBrainsMono.txt`) |
+
+These font files are copied beside `nse_app` when building the GUI and are not
+used by `nse_engine`, `nse_cli`, or `-DNSE_BUILD_APP=OFF` builds.
+
 ## Downloaded by the build (not in this repository)
 
 These are fetched by CMake FetchContent at configure time, each pinned to a
@@ -27,14 +37,15 @@ commit hash in `cmake/`. They are not redistributed here, but they are linked
 into `nse_app` and the test binary, so a **binary** you distribute carries their
 terms.
 
-| Dependency  | Version         | Licence | Pinned in            | Used by     |
-| ----------- | --------------- | ------- | -------------------- | ----------- |
-| GLFW        | 3.4             | zlib    | `cmake/glfw.cmake`   | `nse_app`   |
-| Dear ImGui  | v1.92.8-docking | MIT     | `cmake/imgui.cmake`  | `nse_app`   |
-| ImPlot      | v1.0            | MIT     | `cmake/implot.cmake` | `nse_app`   |
-| Catch2      | v3.9.1          | BSL-1.0 | `cmake/catch2.cmake` | `nse_tests` |
+| Dependency                  | Version         | Licence | Pinned in            | Used by     |
+| --------------------------- | --------------- | ------- | -------------------- | ----------- |
+| GLFW                        | 3.4             | zlib    | `cmake/glfw.cmake`   | `nse_app`   |
+| Dear ImGui                  | v1.92.8-docking | MIT     | `cmake/imgui.cmake`  | `nse_app`   |
+| ImPlot                      | v1.0            | MIT     | `cmake/implot.cmake` | `nse_app`   |
+| nativefiledialog-extended   | v1.4.1          | zlib    | `cmake/nfd.cmake`    | `nse_app`   |
+| Catch2                      | v3.9.1          | BSL-1.0 | `cmake/catch2.cmake` | `nse_tests` |
 
-All four are permissive and all four require their notice to be preserved in
+All five are permissive and all five require their notice to be preserved in
 binary distributions. None affects `nse_engine` or `nse_cli`, which link
 neither the GUI stack nor Catch2; a `-DNSE_BUILD_APP=OFF -DNSE_BUILD_TESTS=OFF`
 build pulls in no third-party code at all.

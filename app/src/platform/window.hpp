@@ -27,7 +27,10 @@ public:
   void clear_close_request();
 
   void poll_events();
+  void wait_events_timeout(double seconds);
   void swap_buffers();
+  void set_vsync(bool enabled);
+  int current_monitor_refresh_hz() const;
   void framebuffer_size(int &width, int &height) const;
   void set_size(int width, int height); // logical units, windowed smoke resize
 
@@ -43,6 +46,7 @@ public:
 
 private:
   GLFWwindow *window_ = nullptr;
+  bool vsync_ = false;
 };
 
 } // namespace nse::app

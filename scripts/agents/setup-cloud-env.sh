@@ -41,12 +41,12 @@ fi
 
 cd "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-# System packages: GLFW's build deps (build-test / app-smoke), xvfb + software
-# GL (app-smoke), clang + compiler-rt (thread-safety check, sanitiser leg).
-# Skip apt entirely when all present.
+# System packages: GLFW's and NFD's build deps (build-test / app-smoke),
+# xvfb + software GL (app-smoke), clang + compiler-rt (thread-safety check,
+# sanitiser leg). Skip apt entirely when all present.
 APT_PKGS=(build-essential cmake ninja-build xorg-dev libwayland-dev
-  libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang
-  libclang-rt-dev)
+  libxkbcommon-dev wayland-protocols libdbus-1-dev pkg-config xvfb
+  libgl1-mesa-dri clang libclang-rt-dev)
 missing=()
 for p in "${APT_PKGS[@]}"; do
   dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p")

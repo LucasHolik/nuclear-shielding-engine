@@ -221,6 +221,7 @@ private:
 // physical time and none is invented here.
 struct TrackDisplay
 {
+  bool visible = true;
   bool fade = false;
   bool paused = false;
   double seconds = 0.0;       // presentation time, not the run's

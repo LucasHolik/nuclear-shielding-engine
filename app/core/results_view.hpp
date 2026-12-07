@@ -54,6 +54,7 @@
 // and require `==`) and an absolute error bar (`flux * R`, which is the
 // spectrum's standard error in flux units and has no accessor of its own).
 
+#include "live_run_view.hpp"
 #include "run_snapshot.hpp"
 #include "run_state.hpp"
 
@@ -217,6 +218,14 @@ struct ResultsView
   // panel draws dashes rather than an accumulator's zeros.
   bool measured = false;
 
+  // Live in-flight & staleness state (from LiveRunView / results_stale).
+  bool in_flight = false;
+  bool awaiting_first_chunk = false;
+  std::uint64_t histories_simulated = 0;
+  unsigned active_workers = 0;
+  double live_elapsed_seconds = 0.0;
+  bool stale = false;
+
   RunState state = RunState::idle;
   const char *state_name = "idle";
   std::string scenario_name;
@@ -243,6 +252,13 @@ struct ResultsView
 ResultsView results_view(const RunInvariants *invariants,
                          const RunSnapshot *frame, RunState state,
                          const std::optional<sim::RunResult> &result);
+
+// Overload that also populates live in-flight, worker, elapsed, and staleness
+// flags from `live` (typically `controller.live_view(model.scenario())`).
+ResultsView results_view(const RunInvariants *invariants,
+                         const RunSnapshot *frame, RunState state,
+                         const std::optional<sim::RunResult> &result,
+                         const LiveRunView &live);
 
 // A value as a table cell shows it: "-" when nothing measured it, "inf" or
 // "-inf" for the deliberate infinity, "nan" for a number that is none, and

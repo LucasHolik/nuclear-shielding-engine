@@ -26,6 +26,8 @@
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <thread>
 
 using nse::data::DataSet;
 using nse::sim::AsyncRun;
@@ -250,6 +252,160 @@ TEST_CASE("destroying a running AsyncRun cancels and joins it",
     // that is what this case is asking about; ordinarily it just returns.
   }
   // The run stopped where it was told to, and the setup is intact afterwards.
+  REQUIRE(setup->tallies().deposition() != nullptr);
+  REQUIRE(setup->tallies().deposition()->results(0).count() < kHistories);
+}
+
+TEST_CASE("AsyncRun refuses caller-supplied live counters or abort flag",
+          "[sim][async][threads]")
+{
+  const std::unique_ptr<RunSetup> setup = setup_for(16);
+  AsyncRun async;
+
+  {
+    nse::sim::LiveCounters live;
+    RunOptions opts;
+    opts.live = &live;
+    REQUIRE_THROWS_AS(async.start(*setup, 16, opts), std::invalid_argument);
+    REQUIRE(async.running() == false);
+  }
+
+  {
+    std::atomic<bool> abort_flag{false};
+    RunOptions opts;
+    opts.abort = &abort_flag;
+    REQUIRE_THROWS_AS(async.start(*setup, 16, opts), std::invalid_argument);
+    REQUIRE(async.running() == false);
+  }
+}
+
+TEST_CASE("AsyncRun exposes live_progress and request_abort stops mid-chunk",
+          "[sim][async][threads]")
+{
+  constexpr std::uint64_t kHistories = 1000000;
+  const std::unique_ptr<RunSetup> setup = setup_for(kHistories);
+
+  RunOptions opts;
+  opts.chunk = 10000;
+  opts.threads = 2;
+
+  AsyncRun async;
+  async.start(*setup, kHistories, opts);
+  while(async.live_progress().histories_simulated == 0 && async.running())
+    std::this_thread::yield();
+
+  const nse::sim::LiveProgress mid = async.live_progress();
+  REQUIRE(mid.histories_requested == kHistories);
+  REQUIRE(mid.chunks_total == 100);
+
+  async.request_abort();
+  const RunResult r = async.wait();
+  REQUIRE(r.cancelled == true);
+  REQUIRE(r.histories < kHistories);
+  REQUIRE(r.histories % opts.chunk == 0);
+  REQUIRE(async.running() == false);
+
+  const nse::sim::LiveProgress done = async.live_progress();
+  REQUIRE(done.active_workers == 0);
+  REQUIRE(done.histories_merged == r.histories);
+  REQUIRE(done.histories_simulated >= r.histories);
+
+  // Starting a subsequent run resets abort_ and live_ counters cleanly, and
+  // a concurrent polling thread sees monotone non-decreasing counters.
+  constexpr std::uint64_t kSecondHistories = 512;
+  const std::unique_ptr<RunSetup> setup2 = setup_for(kSecondHistories);
+  RunOptions opts2;
+  opts2.chunk = 64;
+  opts2.threads = 4;
+  async.start(*setup2, kSecondHistories, opts2);
+
+  std::atomic<bool> stop_polling{false};
+  std::string poll_failure;
+  std::thread poller([&] {
+    nse::sim::LiveProgress prev{};
+    bool has_prev = false;
+    while(!stop_polling.load(std::memory_order_acquire))
+    {
+      const nse::sim::LiveProgress snap = async.live_progress();
+      if(snap.histories_simulated > kSecondHistories ||
+         snap.histories_merged > kSecondHistories || snap.chunks_claimed > 8 ||
+         snap.chunks_merged > 8 || snap.active_workers > 4 ||
+         snap.histories_requested != kSecondHistories ||
+         snap.chunks_total != 8 ||
+         snap.histories_simulated < snap.histories_merged ||
+         snap.chunks_claimed < snap.chunks_merged)
+      {
+        poll_failure = "live_progress violated invariants during run";
+        break;
+      }
+      if(has_prev && (snap.histories_simulated < prev.histories_simulated ||
+                      snap.histories_merged < prev.histories_merged ||
+                      snap.chunks_claimed < prev.chunks_claimed ||
+                      snap.chunks_merged < prev.chunks_merged))
+      {
+        poll_failure = "live_progress moved backwards during run";
+        break;
+      }
+      prev = snap;
+      has_prev = true;
+      std::this_thread::yield();
+    }
+  });
+
+  const RunResult r2 = async.wait();
+  stop_polling.store(true, std::memory_order_release);
+  poller.join();
+  INFO(poll_failure);
+  REQUIRE(poll_failure.empty());
+
+  REQUIRE(r2.histories == kSecondHistories);
+  REQUIRE(r2.cancelled == false);
+  const nse::sim::LiveProgress done2 = async.live_progress();
+  REQUIRE(done2.histories_simulated == kSecondHistories);
+  REQUIRE(done2.histories_merged == kSecondHistories);
+  REQUIRE(done2.histories_requested == kSecondHistories);
+  REQUIRE(done2.chunks_claimed == 8);
+  REQUIRE(done2.chunks_merged == 8);
+  REQUIRE(done2.chunks_total == 8);
+  REQUIRE(done2.active_workers == 0);
+}
+
+TEST_CASE("an abort asked while idle does not stop the next run",
+          "[sim][async][threads][abort]")
+{
+  constexpr std::uint64_t kHistories = 128;
+  const std::unique_ptr<RunSetup> setup = setup_for(kHistories);
+
+  AsyncRun async;
+  async.request_abort(); // while idle before any run
+  async.start(*setup, kHistories, RunOptions{});
+  const RunResult first = async.wait();
+  REQUIRE(first.histories == kHistories);
+  REQUIRE(first.cancelled == false);
+
+  // Also while idle between two collected runs.
+  const std::unique_ptr<RunSetup> setup2 = setup_for(kHistories);
+  async.request_abort();
+  async.start(*setup2, kHistories, RunOptions{});
+  const RunResult second = async.wait();
+  REQUIRE(second.histories == kHistories);
+  REQUIRE(second.cancelled == false);
+}
+
+TEST_CASE("destroying a running AsyncRun aborts a large-chunk run cleanly",
+          "[sim][async][threads][abort]")
+{
+  constexpr std::uint64_t kHistories = 1000000;
+  const std::unique_ptr<RunSetup> setup = setup_for(kHistories);
+  {
+    RunOptions opts;
+    opts.chunk = 10000;
+    opts.threads = 2;
+    AsyncRun async;
+    async.start(*setup, kHistories, opts);
+    while(async.live_progress().histories_simulated == 0 && async.running())
+      std::this_thread::yield();
+  }
   REQUIRE(setup->tallies().deposition() != nullptr);
   REQUIRE(setup->tallies().deposition()->results(0).count() < kHistories);
 }

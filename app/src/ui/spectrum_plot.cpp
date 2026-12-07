@@ -3,13 +3,18 @@
 #include <imgui.h>
 #include <implot.h>
 
+#include <algorithm>
+
 namespace nse::app
 {
 
 bool begin_spectrum_plot(const char *id, const char *y_label, bool log_x,
-                         bool log_y)
+                         bool log_y, float min_height)
 {
-  if(!ImPlot::BeginPlot(id, ImVec2(-1.0f, -1.0f)))
+  const float height =
+      min_height > 0.0f ? std::max(min_height, ImGui::GetContentRegionAvail().y)
+                        : -1.0f;
+  if(!ImPlot::BeginPlot(id, ImVec2(-1.0f, height)))
     return false;
   ImPlot::SetupAxes("energy (MeV)", y_label, ImPlotAxisFlags_AutoFit,
                     ImPlotAxisFlags_AutoFit);

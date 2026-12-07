@@ -2249,17 +2249,27 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   refused by both (the app falls through its `i + 1 < argc` guard to usage,
   exit 2).
 
-* Phase 9 G1 review P10 (app strings are ASCII, and the font is why): the app
-  builds no font, so ImGui's default atlas is in use and its glyph range is
-  GetGlyphRangesDefault(), 0x20-0xFF. Anything above Latin-1 renders as the
-  fallback glyph, which is why geometry_panel.cpp's "ASCII only" note is a rule
-  and not a preference. It had been broken once, by a U+2014 em-dash in the
-  "Nuclear data unavailable" sentence - the one string C10's non-fatal contract
-  requires to reach a user who has no data at all. The check is
-  `grep -rnP '"[^"]*[^\x00-\x7F]' app/src/`, which must return nothing; it is
-  not automated, because a portable byte-class match is beyond CMake and a C++
-  scanner would put the engine's test binary in the business of reading app
-  sources. Comments are exempt (CLAUDE.md), and app/src has several.
+* Phase 9 G1 review P10, updated in GUI Overhaul Part 4 (`D-006`): previously
+  the app built no font and relied on ImGui's default atlas
+  (`GetGlyphRangesDefault()`, `0x20-0xFF`), so any character above Latin-1
+  rendered as the fallback glyph and `app/src/` strings were kept strictly
+  ASCII (`grep -rnP '"[^"]*[^\x00-\x7F]' app/src/`). Since `D-006`,
+  `app/src/ui/theme.{hpp,cpp}` bundles `Inter-Regular.ttf`,
+  `Inter-SemiBold.ttf`, and `JetBrainsMono-Regular.ttf` (OFL-1.1, copied beside
+  `nse_app` under `assets/fonts/`, with `NSE_ASSETS_DIR` and `app/assets/fonts`
+  fallbacks). Because ImGui `v1.92.8-docking` + `imgui_impl_opengl3` sets
+  `ImGuiBackendFlags_RendererHasTextures`, `AddFontFromFileTTF` loads glyphs
+  dynamically on demand (covering Latin and scientific/typographic Unicode
+  characters present in Inter / JetBrains Mono without static `GlyphRanges`
+  tables) and rasterises crisply at Retina/HiDPI density via
+  `io.DisplayFramebufferScale` (macOS/Wayland) or `style.FontScaleDpi` +
+  `ScaleAllSizes` (Windows/X11) while keeping logical ImGui coordinates intact
+  for `ViewportPanel` FBO sizing and click picking. Font loading uses
+  `ImFontFlags_NoLoadError` and falls back to `io.Fonts->AddFontDefault()` if
+  any font file is missing or unreadable (for example in bare test contexts such
+  as `nse_viewport_checks` that do not load assets); in that fallback mode,
+  glyph coverage drops back to ImGui's built-in font range, so critical
+  diagnostics (`Nuclear data unavailable`, etc.) remain ASCII-safe.
 
 * Phase 9 G1 review P10 (xvfb-run merges the app's stderr into stdout): a
   headless run of nse_app under `xvfb-run` shows the non-fatal "scenario: ..."
@@ -5040,3 +5050,129 @@ NUCLEAR DATA GUARD AND RELEASE-ASSET FETCHER (scripts/fetch_data.py, CMakeLists.
     cross-origin HTTP redirects.
   - Status: `handled` (covered by `tests/process/check_nuclear_data_guard.cmake`
     and `tools/data_pipeline/tests/test_fetch_data.py`).
+
+
+ENGINE LIVE PROGRESS AND FAST ABORT (`nse/sim/`)
+------------------------------------------------
+
+* E-002: Cooperative fast-abort (`RunOptions::abort` / `AsyncRun::request_abort()`)
+  versus chunk-boundary cancellation (`RunOptions::cancel`) and completed/zero-history
+  runs (2026-12-04).
+  - Situation: A caller discards an in-flight run (window close, Discard, Apply)
+    mid-chunk while other workers may already have parked higher-indexed
+    `ChunkPartial` instances in `shared.pending`, or raises `abort` on a
+    zero-history / already-completed run.
+  - Expected behaviour: Workers poll `opts.abort` at each history boundary inside
+    `transport_chunk`, discard incomplete partials back to `free_list`, and post-join
+    any unmerged `shared.pending` partials are discarded cleanly without throwing.
+    `RunResult::cancelled` and final `RunProgress::cancelled` still report
+    `shared.histories_done < n_histories`, so a zero-history or already-completed
+    run reports `cancelled == false`. Normal `cancel` remains strictly chunk-boundary
+    only (`V-P9d` prefix-exactness). `LiveCounters::snapshot()` loads
+    `histories_merged` / `chunks_merged` with `memory_order_acquire` before
+    `histories_simulated` / `chunks_claimed` so `histories_simulated >= histories_merged`
+    and `chunks_claimed >= chunks_merged` hold under concurrent polling.
+  - Status: `handled` (covered by `tests/engine/sim/test_reduction.cpp` and
+    `tests/engine/sim/test_async_run.cpp`).
+
+
+GUI NUMERIC ROUND-TRIP AND NON-BLOCKING RUN CONTROLLER (`app/core/`)
+--------------------------------------------------------------------
+
+* E-003: Subnormal doubles in `read_double()` under libc++ and shortest
+  round-trip `number_text(double)` formatting (2026-12-04).
+  - Situation: Switching `number_text(double)` to `std::to_chars` shortest
+    round-trip (while keeping `-0.0` formatted as `"-0"`) surfaced `libc++`'s
+    `std::num_get` behaviour where a non-zero finite subnormal (such as
+    `1e-315` or `std::numeric_limits<double>::denorm_min()`) sets `ERANGE` in
+    `strtod` and causes `istringstream >> double` to fail.
+  - Expected behaviour: `read_double()` clears `failbit` when `parsed != 0.0`,
+    `std::isfinite(parsed)`, and `std::abs(parsed) < DBL_MIN` while keeping
+    trailing-character and overflow/underflow-to-zero refusals intact, so every
+    representable double round-trips bit-exactly across libstdc++ and libc++.
+  - Status: `handled` (covered by `tests/app/test_edit_model.cpp`).
+
+* E-004: Synchronous validation vs asynchronous compilation and Stop/Apply/Discard
+  transitions during `RunState::compiling` (2026-12-04).
+  - Situation: `RunController::start()` moves `sim::compile()` onto a background
+    worker thread while keeping `data_ == nullptr`, `refuse_parameters()`,
+    `refuse_footprint()`, and `sim::validate()` synchronous at `start()` entry.
+  - Expected behaviour: Invalid or over-budget scenarios fail synchronously in
+    `start()` without launching a compile thread (leaving prior results intact on
+    parameter/budget refusal and clearing on validation failure). Calling
+    `request_stop()` during `compiling` cancels the compile cleanly back to
+    `idle`; `request_stop()`, `request_apply()`, and `discard_run()` all cancel
+    compilation or call `async_.request_abort()` during transport, stopping
+    workers at the next history boundary while keeping already-merged chunks as a
+    `V-P9d` prefix-exact result (`D-008`).
+  - Status: `handled` (covered by `tests/app/test_run_controller.cpp` and
+    `tests/app/test_results_export.cpp`).
+
+
+APP SETTINGS, STARTUP LOADING, AND ADAPTIVE FRAME PACING (`app/core/`, `app/src/`)
+----------------------------------------------------------------------------------
+
+* E-005: Scripted `--frames` isolation, environment-variable precedence, and
+  adaptive frame-pacing fallbacks (2026-12-04).
+  - Situation: Interactive sessions persist `settings.cfg` alongside `recent`,
+    query the current monitor's refresh rate, wait on OS events when idle, and
+    load nuclear data asynchronously after opening the window, whereas scripted
+    `--frames` passes and headless/Wayland displays may lack monitors or user
+    config directories.
+  - Expected behaviour: Under `--frames >= 0`, `settings_file` and
+    `recent_file` resolve empty so neither reads nor writes disk (even when
+    `NSE_RECENT_FILE` is set), and `resolve_frame_pacing(..., scripted = true)`
+    disables vsync, event-wait timeouts, and cap sleeps. Environment variables
+    (`NSE_MEMORY_BUDGET_MIB`, `NSE_RECENT_FILE`) override persisted settings for
+    the session with an informational note without overwriting `settings.cfg`.
+    When `current_monitor_refresh_hz()` cannot determine a monitor or refresh
+    rate (`<= 0`), `resolve_frame_pacing()` falls back to `60 Hz`; on platforms
+    without `glfwGetWindowPos` (such as native Wayland), it falls back to
+    `glfwGetPrimaryMonitor()`. When `--autorun > 0` is active, `main()` waits
+    for `AsyncDataLoader::wait()` before entering the `--frames` countdown so
+    `--require-drawn` passes stay deterministic.
+  - Status: `handled` (covered by `tests/app/test_settings.cpp`,
+    `tests/app/test_data_loader.cpp`, and `app-smoke`).
+
+
+WORKSTATION LAYOUT, DIALOG FALLBACK, AND CHROME (`app/core/layout`, `app/src/ui/`)
+----------------------------------------------------------------------------------
+
+* E-006: `kLayoutVersion = 3` upgrade, 9-panel focus cycle, and headless
+  `FileDialog` fallback (2026-12-07).
+  - Situation: Retiring `FilesPanel` into the `File` menu and moving
+    `Attenuation` and `Performance Stats` to toggleable tool windows changes
+    the primary docked panel set from 12 to 9 (`MIN_FRAMES` reduced from `56`
+    to `41`), while headless Xvfb sessions lack a desktop portal for native
+    file dialogs.
+  - Expected behaviour: `kLayoutVersion == 3` rebuilds saved v2 `imgui.ini`
+    layouts once into the 3-zone workstation layout while leaving newer builds'
+    versions intact (`layout_version_to_store`). `cycle_focus()` visits all 9
+    primary panels (`5 * 8 + 1 = 41 <= 70` frames for `--camera-smoke`), while
+    `HeatmapPanel` runs `request_display_budget()` and `heatmap_view()`
+    unconditionally before checking panel visibility so hidden tabs never blank
+    the 3D slice. When `FileDialog` returns `unavailable`, `Ui` opens its
+    compact `"Choose Path"` fallback modal for Open, Save As, and Export CSV.
+  - Status: `handled` (covered by `tests/app/test_heatmap_buffer.cpp`,
+    `tests/process/check_app_draws_result_rules.cmake`, and `app-smoke`).
+
+
+PANEL OVERHAUL, CURVE CACHING, AND TRACK VISIBILITY (`app/core/`, `app/src/`)
+-----------------------------------------------------------------------------
+
+* E-007: `AttenuationCacheKey` invalidation across async data readiness and
+  draw-only `TrackDisplay::visible` toggling (2026-12-07).
+  - Situation: `AttenuationPanel` caches `3 x 256` curve points to avoid
+    recomputing physics curves every frame when the tool window is open, while
+    `ViewportPanel` exposes quick `Tracks` and `Heatmap` visibility toggles.
+  - Expected behaviour: `AttenuationCacheKey` includes `data_ready` alongside
+    `(material_index, energy_MeV, max_thickness_cm, show_coherent)` so curves
+    recompute cleanly as soon as `AsyncDataLoader` finishes, and when `materials`
+    is `nullptr` or has no photon data the panel displays a loading/unavailable
+    message without caching stale curves. Toggling `TrackDisplay::visible`
+    (from `ViewportPanel` or `TracksPanel`) controls drawing via
+    `SceneView::set_track_visible` without rebuilding or re-uploading track
+    vertex buffers.
+  - Status: `handled` (covered by `tests/app/test_attenuation_cache.cpp`,
+    `tests/app/test_results_view.cpp`, `tests/app/viewport_panel_checks.cpp`,
+    and `app-smoke`).

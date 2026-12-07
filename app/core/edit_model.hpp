@@ -267,6 +267,20 @@ bool has_recommended_electron_switches(const sim::Scenario &scenario);
 // second arm.
 bool is_availability_message(std::string_view message);
 
+// Authoring panel a validation message belongs to, so Geometry, Source,
+// Physics & VR, and Tallies can show inline problems next to the fields that
+// caused them.
+enum class ScenarioSection
+{
+  geometry,
+  source,
+  physics,
+  tallies,
+  general
+};
+
+ScenarioSection problem_section(std::string_view message);
+
 // --- the model -------------------------------------------------------------
 
 class EditModel
@@ -287,12 +301,18 @@ public:
   // and none to be set spuriously by a panel that hands this out every frame.
   sim::Scenario &edit() { return scenario_; }
 
+  // Replace the DataSet handle (for example when startup AsyncDataLoader
+  // finishes), recomputing data_complete_ and re-running live validation.
+  void set_data(std::shared_ptr<const data::DataSet> data);
+
   // Re-run validate() over the current scenario. Called once per frame, at
   // frame start, before anything draws (G5d-D4).
   void refresh();
 
   // What the user can fix by typing. Run and Apply are greyed on this.
   const std::vector<std::string> &problems() const { return problems_; }
+  // Problems filtered to one authoring panel via problem_section().
+  std::vector<std::string> section_problems(ScenarioSection section) const;
   // What this installation cannot serve. Reported as what it is; a run is
   // refused by compile() rather than here.
   const std::vector<std::string> &unavailable() const { return unavailable_; }

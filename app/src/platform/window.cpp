@@ -6,6 +6,7 @@
 #include <GLFW/glfw3.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -117,7 +118,10 @@ Window::Window(int width, int height, const char *title)
   // that did not move as fast as the machine allows. The frame cap that
   // answers that, and the two boxes that make both settable, are the rest of
   // FW-10 and wait on FW-9's settings surface.
+  // Default vsync OFF per FW-10; set_vsync() toggles glfwSwapInterval on
+  // change.
   glfwSwapInterval(0);
+  vsync_ = false;
 
   if(!gladLoadGL(glfwGetProcAddress))
   {
@@ -162,7 +166,73 @@ void Window::clear_close_request()
 
 void Window::poll_events() { glfwPollEvents(); }
 
+void Window::wait_events_timeout(double seconds)
+{
+  if(std::isfinite(seconds) && seconds > 0.0)
+    glfwWaitEventsTimeout(seconds);
+}
+
 void Window::swap_buffers() { glfwSwapBuffers(window_); }
+
+void Window::set_vsync(bool enabled)
+{
+  if(enabled == vsync_)
+    return;
+  vsync_ = enabled;
+  glfwSwapInterval(enabled ? 1 : 0);
+}
+
+int Window::current_monitor_refresh_hz() const
+{
+  if(window_ == nullptr)
+    return 0;
+
+  if(GLFWmonitor *fullscreen = glfwGetWindowMonitor(window_))
+  {
+    const GLFWvidmode *mode = glfwGetVideoMode(fullscreen);
+    return (mode != nullptr && mode->refreshRate > 0) ? mode->refreshRate : 0;
+  }
+
+  int wx = 0;
+  int wy = 0;
+  int ww = 0;
+  int wh = 0;
+  glfwGetWindowPos(window_, &wx, &wy);
+  glfwGetWindowSize(window_, &ww, &wh);
+  const int cx = wx + ww / 2;
+  const int cy = wy + wh / 2;
+
+  int count = 0;
+  GLFWmonitor **monitors = glfwGetMonitors(&count);
+  if(monitors != nullptr && count > 0)
+  {
+    for(int i = 0; i < count; ++i)
+    {
+      GLFWmonitor *mon = monitors[i];
+      if(mon == nullptr)
+        continue;
+      int mx = 0;
+      int my = 0;
+      glfwGetMonitorPos(mon, &mx, &my);
+      const GLFWvidmode *mode = glfwGetVideoMode(mon);
+      if(mode == nullptr)
+        continue;
+      if(cx >= mx && cx < mx + mode->width && cy >= my &&
+         cy < my + mode->height)
+      {
+        return mode->refreshRate > 0 ? mode->refreshRate : 0;
+      }
+    }
+  }
+
+  if(GLFWmonitor *primary = glfwGetPrimaryMonitor())
+  {
+    const GLFWvidmode *mode = glfwGetVideoMode(primary);
+    if(mode != nullptr && mode->refreshRate > 0)
+      return mode->refreshRate;
+  }
+  return 0;
+}
 
 void Window::framebuffer_size(int &width, int &height) const
 {

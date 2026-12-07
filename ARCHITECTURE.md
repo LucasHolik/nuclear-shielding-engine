@@ -255,8 +255,10 @@ including the positron annihilation budget.
 Histories run in fixed-size chunks. Workers claim chunks independently and
 score into private `ChunkPartial` instances from a reusable bounded pool.
 Partials merge in ascending chunk index under one mutex. The chunk size
-determines summation order; thread count does not. Cancellation is checked
-between chunk claims, so a cancelled result represents a completed prefix.
+determines summation order; thread count does not. Cancellation (`cancel`) is checked between chunk claims, so a cancelled result
+represents a completed prefix; cooperative fast-abort (`abort`) stops workers
+within a history and discards incomplete and unmerged partials when partial
+results are not kept.
 
 `ChunkPartial` clones and merges the supplied tally and instrument wiring,
 rather than requiring a `TallySet` owner. It checks wiring compatibility,
@@ -268,10 +270,12 @@ Shared chunk, worker, pool and footprint functions provide the arithmetic
 used by simulation, scenario preflight, CLI reporting and the app's memory
 budget. Consumers do not maintain their own allocation estimates.
 
-`RunOptions`, `RunObserver` and `AsyncRun` form the live control seam.
-Observer callbacks run inside the merge critical section; tally and instrument
-views are valid only during the callback. `AsyncRun` owns thread lifetime,
-cancellation and collection, and cancels and joins on destruction.
+`RunOptions`, `LiveCounters`/`LiveProgress`, `RunObserver` and `AsyncRun` form the
+live control seam. Observer callbacks run inside the merge critical section;
+tally and instrument views are valid only during the callback, while
+`LiveCounters::snapshot()` reads atomic intra-chunk progress lock-free.
+`AsyncRun` owns thread lifetime, cooperative cancellation/abort and collection,
+and aborts and joins on destruction.
 
 `report` owns text and CSV schemas, the export file roster and writer
 dispatch. CLI and GUI exports use this same definition. Writers take caller
@@ -284,25 +288,31 @@ or graphics dependencies.
 
 | Component | Responsibility |
 | --- | --- |
-| `EditModel` and edit helpers | Own the working scenario, dirty state, replacement generation, validation and numeric input rules. |
-| `FileModel` | Loads scenarios, verifies canonical round trips before saving, and manages recent paths supplied by the caller. |
-| `preset_materials` | Adapts the shared data set and preset catalogue for startup and analytic plots. |
+| `EditModel` and edit helpers | Own the working scenario, dirty state, replacement generation, late data attachment, section-routed validation and shortest round-trip numeric input rules. |
+| `FileModel` | Loads scenarios, verifies canonical round trips before saving, and manages recent paths (with live recent-file path switching). |
+| `preset_materials` and `AsyncDataLoader` | Adapt the shared data set and preset catalogue for startup and analytic plots, loading `DataSet` asynchronously off the UI thread. |
 | `budget` | Applies the app's memory policy to shared engine footprint calculations. |
-| `RunController` | Owns one compiled run, asynchronous lifetime, start/stop/apply/discard transitions, the standing display request, the collected-run view refresh and the UI exception boundary. |
+| `RunController` | Owns one compiled run (compiled asynchronously on a background worker), asynchronous lifetime, start/stop/apply/discard transitions, live intra-chunk progress and staleness snapshots, the standing display request, the collected-run view refresh and the UI exception boundary. |
 | `run_snapshot` and `SnapshotPublisher` | Copy run invariants and observer-visible results into buffers whose ownership is exchanged between worker and UI, bounded by a display budget and carrying one exactly copied mesh voxel; the UI's request crosses as one guarded value. |
 | `run_scene` | Copies spatial metadata and compiled-cell descriptions, validates preview graphics values, builds the per-run framing union and selects the active geometry. |
 | `camera` | Owns camera pose, finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
 | `viewport_input` | Resolves scene identity, reset and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
-| `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
+| `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, carries `TrackDisplay::visible` as a draw-only toggle, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
 | `mesh_plane` | Owns every statement about where a mesh voxel is: the plane-to-grid mapping and its in-plane extents, which world axis a row, a column and the slice normal run along, the plane's world rectangle and voxel spans, the cell grid a sampled picture is drawn as, and the ray that names an original voxel. |
 | `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker; derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic; and builds the drawn slice's two flat vertex streams with their separate upload keys, its display cost, the draw-time visibility fence, the picture a click was aimed at and the rule saying whether a click on it may be recorded as a selection at all. |
-| `layout` | Holds the dock layout's version, the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so a panel added to the app is reachable by a user with a saved layout and a later build's layout survives an older one being run. |
-| `results_view` and `results_export` | Provide measured results as plain values and export the engine's CSV set after safe collection. |
+| `layout` | Holds the dock layout's version (`kLayoutVersion = 3`), layout presets (`Standard`, `Split Analysis`, `3D Focus`), the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so panel changes are reachable by users with a saved layout and a later build's layout survives an older one being run. |
+| `results_view` and `results_export` | Provide measured results, live in-flight zero-merged status and stale-scenario flags as plain values, and export the engine's CSV set after safe collection. |
+| `live_run_view` | Defines `RunRates` and `LiveRunView` shared between `RunController` and `results_view` without coupling render/view headers to controller lifetime. |
+| `attenuation_cache` | Defines `AttenuationCacheKey` (`material_index`, `energy_MeV`, `max_thickness_cm`, `show_coherent`, `data_ready`) so analytic attenuation curves recompute only when inputs or data readiness change. |
+| `settings` | Persists key/value application settings (`memory_budget_mib`, `recent_file_override`, `vsync`, `max_fps`, `idle_throttling`), applies environment-variable overrides and resolves frame-pacing decisions (`vsync`, event wait, or monitor-rate sleep). |
 | `run_state` | Holds the run-state enum and its name, so view models need no controller header. |
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
 
-The controller takes a copy of the working scenario at start. Edits cannot
-mutate a compiled run. Apply cancels and collects before replacing the setup;
+The controller takes a copy of the working scenario at start and compiles it
+off the UI thread. Edits cannot mutate a compiled run. Stop, Apply, and Discard
+during transport all request cooperative fast abort (keeping already-merged
+chunks on Stop as a prefix-exact result, and discarding partial runs on Apply
+and Discard), or cancel an in-flight compilation cleanly.
 New and successful Open hide the discarded run while collection completes.
 Failed Open preserves the existing model and run. Export is
 refused while a run is in flight or has no successful collected result.
@@ -334,7 +344,8 @@ re-upload neither. Visibility and opacity are uniforms and a draw decision, and
 a suppressed picture builds an empty buffer rather than none, which is what
 clears a finished run's slice when the scenario is replaced.
 The controller assigns a local generation shared with result snapshots.
-Compiled geometry is selected by default. An explicit working preview uses
+Compiled geometry is selected by default, and `SceneView::set_track_visible`
+toggles recorded tracks as a draw-only decision without rebuilding GPU buffers. An explicit working preview uses
 independent shell values, needs no nuclear data and suppresses result overlays.
 Invalid graphics values clear the wireframe and carry a display message.
 
@@ -367,9 +378,17 @@ keyed by the retained payload handle, the run identity and the render mapping;
 fade and intensity are shader uniforms over attributes already in the buffer, so
 neither they nor a camera gesture rebuilds it.
 
-`app/src/main.cpp` coordinates these seams. `platform/` owns the window
-and GL context, `ui/` formats values and routes input, and `render/` owns
-GL resources and draws supplied flat data. `SceneView` renders the selected
+`app/src/main.cpp` coordinates these seams. `platform/` owns the window,
+GL context, swap interval, monitor refresh query, event-wait timeout and
+native OS file/folder dialogs (`FileDialog` via `nativefiledialog-extended`,
+degrading to `unavailable` when no desktop portal is active),
+`ui/` owns theme styling, HiDPI font loading (bundled `Inter` and
+`JetBrains Mono` under `app/assets/fonts/`), formatting and input routing, and
+`render/` owns GL resources and draws supplied flat data. In interactive runs, `Window`
+opens immediately while `AsyncDataLoader` binds nuclear data on a worker
+thread; `--autorun` waits deterministically before starting its frame
+countdown, and scripted `--frames` passes disable user config I/O and
+frame-pacing sleeps. `SceneView` renders the selected
 cylinder buffer, the track segment buffer and the heatmap slice into one
 framebuffer using a completed `CameraFrame`; it normalises tessellation in
 double before checked float uploads. The slice is the one transparent surface
@@ -401,10 +420,17 @@ so file commands and edits affect the picture in the same frame. The texture
 name remains stable while its storage resizes. Compiled inspection and editable
 shell controls remain separate. The Tallies panel keeps the mesh specification a
 run is compiled from; the plane, the sampled counts and the selected voxel are
-reported by the Heatmap panel that draws them. File and close guards run
-independently of docked panel visibility, and the default dock layout is rebuilt
-when the app core's layout rule says a saved layout predates this build's panel
-set or the user asked for a reset.
+reported by the Heatmap panel that draws them. File and close guards run independently of docked panel visibility, using native
+`FileDialog` pickers with a compact fallback text-path modal when no desktop
+portal is active. The persistent Top Simulation Toolbar and Bottom Status Bar
+reserve viewport side-bars outside the three-zone DockSpace (Scenario Builder,
+Workspace, Run & Overlays across 9 primary docked panels), while `SettingsModal`,
+`Attenuation` and `Performance Stats` open on demand; the default dock layout
+is rebuilt when the app core's layout rule says a saved layout predates this
+build's panel set or the user asked for a reset or preset change.
+`HeatmapPanel` derives `heatmap_view` and requests the display budget before
+checking `Begin()`, so the 3D dose slice stays live even when the tab or panel
+is hidden.
 
 ## Build and target topology
 
@@ -414,7 +440,7 @@ set or the user asked for a reset.
 | `nse_cli` | Always | `nse::engine` and `nse_cli_io`. |
 | `nse_cli_io` | Always | Standard-library stream I/O; exposes output-failure policy for tests. |
 | `nse_app_core` | App or tests enabled | `nse::engine`, with no GUI dependencies. |
-| `nse_app` | `NSE_BUILD_APP=ON` | Engine, app core, glad, GLFW, Dear ImGui and ImPlot. |
+| `nse_app` | `NSE_BUILD_APP=ON` | Engine, app core, glad, GLFW, Dear ImGui, ImPlot and `nse::nfd`. |
 | `nse_tests` | `NSE_BUILD_TESTS=ON` | Engine, app core, CLI I/O support, Catch2 and threading support. |
 | `nse_viewport_checks` | App and tests enabled | App core and the existing ImGui target; headless panel adapter checks, with no window or GL initialisation. |
 
