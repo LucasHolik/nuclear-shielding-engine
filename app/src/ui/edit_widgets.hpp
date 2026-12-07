@@ -1,34 +1,7 @@
 #pragma once
 
-// The numeric box, as a widget (Phase 9 G5d-D3).
-//
-// THE PARSE IS THE CORE'S AND THE DRAWING IS HERE. `edit_model.hpp` holds the
-// reader every one of these goes through and the box's state - the characters
-// the user typed and the refusal, if they do not read - because the rule "a
-// refused keystroke leaves the model alone and says so" is a rule about the
-// model, and a panel holding the buffer is the place that rule gets forgotten.
-// What is left in this file is ImGui: draw the text box, draw the message
-// under it, and write the field when the text reads.
-//
-// NO INPUT FILTER, DELIBERATELY. `ImGuiInputTextFlags_CharsDecimal` would drop
-// the minus sign as it was typed, which is a keystroke silently substituted -
-// the same defect as the U64 box that read "-1" as 18446744073709551615 and the
-// threads box that clamped it to "every core", one layer up. Everything is
-// accepted into the box and refused by the reader, which is the only place that
-// can say WHY.
-//
-// THE TEXT IS RE-SEEDED FROM THE MODEL WHEN THE BOX IS NEITHER FOCUSED NOR
-// REFUSING, which is what keeps a box showing a value some other control moved
-// (a revert, an Open, a preset) while leaving a half-typed or refused entry
-// exactly as the user left it.
-//
-// AND A BOX THAT IS REFUSING DOES NOT OUTLIVE THE SCENARIO IT WAS TYPED
-// AGAINST (G5e-D3). Every box below is reached through a `BoxScope`, which a
-// panel builds from the edit model at the top of its `draw()`: building it
-// checks the model's generation and drops every box when a Revert, a New or an
-// Open has moved it. That is why these take a scope rather than a
-// `NumberBoxes` - the rule reaches a panel whether or not its author knew
-// about it, and a panel that tried to skip it would not compile.
+// Reusable ImGui form widgets and validation banners over EditModel's strict
+// NumberBox state.
 
 #include "edit_model.hpp"
 
@@ -36,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 
 namespace nse::app
@@ -44,49 +18,61 @@ namespace nse::app
 // Each draws a labelled text box over `field` and returns true when the model
 // was WRITTEN - that is, the text read, and the value it read differs from what
 // the field already held. A refused text writes nothing and leaves the message
-// under the box.
-bool u64_box(const BoxScope &boxes, const char *label, std::uint64_t &field);
-bool unsigned_box(const BoxScope &boxes, const char *label, unsigned &field);
-bool size_box(const BoxScope &boxes, const char *label, std::size_t &field);
-bool double_box(const BoxScope &boxes, const char *label, double &field);
+// under the box. When `mono_font` is non-null, the input field uses it.
+bool u64_box(const BoxScope &boxes, const char *label, std::uint64_t &field,
+             ImFont *mono_font = nullptr, const char *error_name = nullptr);
+bool unsigned_box(const BoxScope &boxes, const char *label, unsigned &field,
+                  ImFont *mono_font = nullptr,
+                  const char *error_name = nullptr);
+bool size_box(const BoxScope &boxes, const char *label, std::size_t &field,
+              ImFont *mono_font = nullptr, const char *error_name = nullptr);
+bool double_box(const BoxScope &boxes, const char *label, double &field,
+                ImFont *mono_font = nullptr, const char *error_name = nullptr);
 
-// A TEXT field - a scenario's name, a shell's label - through the same buffer,
-// because the STATE is the same thing (the characters the user typed) even
-// though there is nothing to parse. What a name may hold is validate()'s
-// business (R1 and R3 want non-empty printable ASCII with no edge spaces), so a
-// refused name is a message in the model's problem list rather than a box that
-// will not take the keystroke.
-//
-// AND A VALUE LONGER THAN THE BUFFER IS SHOWN RATHER THAN OFFERED, which is the
-// one thing this shares with nothing above it: a number never reaches the
-// buffer's length and a name read from a file can, and a box that drew it
-// truncated would delete the rest of it on the first keystroke.
+// A text field (scenario name, shell label) backed by NumberBox so edits are
+// staged cleanly and over-long file strings are shown safely without
+// truncation.
 bool string_box(const BoxScope &boxes, const char *label, std::string &field);
 
-// --- one combo per enum, and the table is the mapping ----------------------
-//
-// VALUE AND NAME SIDE BY SIDE, walked in order. The alternative - an array of
-// names indexed by the enum's own integer value - is the arrangement where
-// adding an enumerator in the middle silently re-labels everything after it,
-// which is the widget-to-field defect G5-O2 names as the thing to look hardest
-// at in this part.
+// Inline validation banner shown at the top of an authoring panel.
+void draw_validation_banner(std::span<const std::string> problems);
+
+// Prominent banner shown when displayed results no longer match working edits.
+void draw_stale_banner(const char *message);
+
+// Wrapped coloured / muted text helpers (ImGui::TextColored and
+// ImGui::TextDisabled do not wrap and clip horizontally in narrow panels).
+void text_wrapped_colored(const ImVec4 &color, const char *fmt, ...)
+    IM_FMTARGS(2);
+void text_wrapped_disabled(const char *fmt, ...) IM_FMTARGS(1);
+
+// Compact "(?)" badge with hover tooltip. Never call after ImGui::TextWrapped.
+void help_marker(const char *tooltip);
+
+// Logical UI scale derived from the active body font size relative to the
+// 16 px baseline (clamped to >= 1.0). Call under the default body font.
+float ui_scale();
+
+// Two-column aligned property table for authoring panels.
+bool begin_form_table(const char *id);
+
+// Advances to a new form row, draws `label` (with optional `(?)` tooltip), and
+// selects the right-hand control column with full column width.
+void form_label(const char *label, const char *tooltip = nullptr);
+
 template <class E> struct Choice
 {
   E value;
   const char *name;
 };
 
-// The name a value carries, or a placeholder for one no table knows - which is
-// R24's case (an enum holding something the format cannot spell). A combo that
-// showed an empty label for it would hide the very thing validate() is
-// complaining about.
 template <class E, std::size_t N>
 const char *choice_name(const Choice<E> (&table)[N], E value)
 {
   for(const Choice<E> &choice : table)
     if(choice.value == value)
       return choice.name;
-  return "(not a value this build knows)";
+  return "(unrecognised value)";
 }
 
 // Draw a combo over `table` and write `field` when the selection moves.

@@ -225,12 +225,20 @@ ResultsView results_view(const RunInvariants *invariants,
   view.state = state;
   view.state_name = run_state_name(state);
 
+  const bool active = state == RunState::compiling ||
+                      state == RunState::running ||
+                      state == RunState::cancelling;
+  view.in_flight = active;
+
   // NO RUN YET, which is G5c-D8's first sense of empty. The two travel
   // together by construction (RunController::invariants() says why), so either
   // being null is the same state; asking about both is what keeps this
   // function honest about a caller that is not the controller.
   if(invariants == nullptr || frame == nullptr)
+  {
+    view.awaiting_first_chunk = active;
     return view;
+  }
 
   view.available = true;
   view.scenario_name = invariants->scenario_name;
@@ -241,6 +249,9 @@ ResultsView results_view(const RunInvariants *invariants,
   // indistinguishable from a real all-zero tally - so nothing below is marked
   // measured, and the panel draws dashes.
   view.measured = frame->progress.histories_done > 0;
+  view.awaiting_first_chunk = active && !view.measured;
+  view.histories_simulated = frame->progress.histories_done;
+  view.live_elapsed_seconds = frame->progress.seconds;
 
   // A FRAGMENT RATHER THAN A RESULT, and the test for it is the RESULT rather
   // than the state. A run that threw makes no final callback and leaves no
@@ -317,6 +328,24 @@ ResultsView results_view(const RunInvariants *invariants,
                                invariants->cell_labels, view.measured);
   view.electron = read_spectrum(invariants->electron, frame->electron,
                                 invariants->cell_labels, view.measured);
+  return view;
+}
+
+ResultsView results_view(const RunInvariants *invariants,
+                         const RunSnapshot *frame, RunState state,
+                         const std::optional<sim::RunResult> &result,
+                         const LiveRunView &live)
+{
+  ResultsView view = results_view(invariants, frame, state, result);
+  const bool active = state == RunState::compiling ||
+                      state == RunState::running ||
+                      state == RunState::cancelling;
+  view.in_flight = active;
+  view.awaiting_first_chunk = active && (!view.available || !view.measured);
+  view.histories_simulated = live.counts.histories_simulated;
+  view.active_workers = live.counts.active_workers;
+  view.live_elapsed_seconds = live.live_elapsed_seconds;
+  view.stale = live.stale;
   return view;
 }
 

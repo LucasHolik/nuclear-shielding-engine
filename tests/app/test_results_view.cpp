@@ -756,3 +756,81 @@ TEST_CASE("results: the frame and its labels are always the same run's",
   CHECK(broken.frame() == nullptr);
   CHECK(broken.invariants() == nullptr);
 }
+
+TEST_CASE("results: in-flight zero-merged state exposes live counters",
+          "[app][results][committed]")
+{
+  nse::app::LiveRunView live;
+  live.state = RunState::compiling;
+  live.compiling = true;
+  live.live_elapsed_seconds = 0.25;
+  live.counts.histories_requested = 2000;
+  live.counts.chunks_total = 2;
+
+  const ResultsView compiling_view =
+      results_view(nullptr, nullptr, RunState::compiling, std::nullopt, live);
+  CHECK_FALSE(compiling_view.available);
+  CHECK(compiling_view.in_flight);
+  CHECK(compiling_view.awaiting_first_chunk);
+  CHECK(compiling_view.histories_simulated == 0);
+  CHECK(compiling_view.active_workers == 0);
+  CHECK(compiling_view.live_elapsed_seconds == 0.25);
+  CHECK_FALSE(compiling_view.stale);
+
+  // Transport started, 840 simulated across 8 workers, 0 chunks merged yet.
+  const nse::sim::Scenario scenario = nse_test_app::cask_scenario(2000);
+  const std::unique_ptr<nse::sim::RunSetup> setup =
+      nse_test_app::compile_cask(scenario);
+  const RunInvariants inv = read_invariants(*setup, 2000, 1024);
+  RunSnapshot frame;
+  nse::sim::RunProgress progress;
+  progress.histories_requested = 2000;
+  progress.histories_done = 0;
+  nse::app::MeshFillWorkspace work;
+  nse::app::fill_snapshot(frame, inv, progress, setup->tallies().view(),
+                          SnapshotRequest{}, work);
+
+  live.state = RunState::running;
+  live.compiling = false;
+  live.live_elapsed_seconds = 3.5;
+  live.counts.histories_simulated = 840;
+  live.counts.histories_merged = 0;
+  live.counts.chunks_merged = 0;
+  live.counts.active_workers = 8;
+
+  const ResultsView running_view =
+      results_view(&inv, &frame, RunState::running, std::nullopt, live);
+  CHECK(running_view.available);
+  CHECK_FALSE(running_view.measured);
+  CHECK(running_view.in_flight);
+  CHECK(running_view.awaiting_first_chunk);
+  CHECK(running_view.histories_simulated == 840);
+  CHECK(running_view.active_workers == 8);
+  CHECK(running_view.live_elapsed_seconds == 3.5);
+  CHECK_FALSE(running_view.stale);
+}
+
+TEST_CASE("results: stale-results flag tracks working scenario edits",
+          "[app][results][committed]")
+{
+  const FinishedRun run = finished_run(8);
+  nse::sim::Scenario working = run.controller->setup()->scenario();
+
+  const nse::app::LiveRunView fresh_live = run.controller->live_view(working);
+  CHECK_FALSE(fresh_live.stale);
+  const ResultsView fresh_view = results_view(
+      run.controller->invariants(), run.controller->frame(),
+      run.controller->state(), run.controller->result(), fresh_live);
+  CHECK_FALSE(fresh_view.in_flight);
+  CHECK_FALSE(fresh_view.awaiting_first_chunk);
+  CHECK_FALSE(fresh_view.stale);
+
+  working.histories = 16;
+  const nse::app::LiveRunView stale_live = run.controller->live_view(working);
+  CHECK(stale_live.stale);
+  const ResultsView stale_view = results_view(
+      run.controller->invariants(), run.controller->frame(),
+      run.controller->state(), run.controller->result(), stale_live);
+  CHECK(stale_view.stale);
+  CHECK_FALSE(stale_view.in_flight);
+}

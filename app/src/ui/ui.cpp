@@ -7,6 +7,7 @@
 #include "preset_materials.hpp"
 #include "run_controller.hpp"
 #include "settings.hpp"
+#include "ui/edit_widgets.hpp"
 
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -79,11 +80,11 @@ const char *shortcut_label(const char *mac_label, const char *other_label)
   return ImGui::GetIO().ConfigMacOSXBehaviors ? mac_label : other_label;
 }
 
-void draw_spinner(float radius, ImU32 color)
+void draw_spinner(float radius, ImU32 color, float scale)
 {
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   const float line_h = ImGui::GetFrameHeight();
-  const ImVec2 centre(pos.x + radius + 1.0f, pos.y + line_h * 0.5f);
+  const ImVec2 centre(pos.x + radius + 1.0f * scale, pos.y + line_h * 0.5f);
   ImDrawList *draw_list = ImGui::GetWindowDrawList();
   const float t = static_cast<float>(ImGui::GetTime()) * 6.0f;
   constexpr int kSegments = 18;
@@ -95,12 +96,13 @@ void draw_spinner(float radius, ImU32 color)
     draw_list->PathLineTo(ImVec2(centre.x + std::cos(a) * radius,
                                  centre.y + std::sin(a) * radius));
   }
-  draw_list->PathStroke(color, ImDrawFlags_None, 2.0f);
-  ImGui::Dummy(ImVec2(radius * 2.0f + 3.0f, line_h));
+  draw_list->PathStroke(color, ImDrawFlags_None, 2.0f * scale);
+  ImGui::Dummy(ImVec2(radius * 2.0f + 3.0f * scale, line_h));
 }
 
 bool compact_u64_input(const BoxScope &boxes, const char *id, float width,
-                       std::uint64_t &field, const char *tooltip)
+                       std::uint64_t &field, ImFont *mono_font,
+                       const char *tooltip)
 {
   NumberBox &box = boxes.box(id);
   if(!box.focused && box.message.empty())
@@ -112,9 +114,13 @@ bool compact_u64_input(const BoxScope &boxes, const char *id, float width,
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.36f, 0.14f, 0.14f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, theme_colors().error_red);
   }
+  if(mono_font != nullptr)
+    ImGui::PushFont(mono_font);
   ImGui::SetNextItemWidth(width);
   const bool changed = ImGui::InputText(id, box.text.data(), box.text.size());
   box.focused = ImGui::IsItemActive();
+  if(mono_font != nullptr)
+    ImGui::PopFont();
   if(has_error)
     ImGui::PopStyleColor(2);
 
@@ -138,7 +144,8 @@ bool compact_u64_input(const BoxScope &boxes, const char *id, float width,
 }
 
 bool compact_unsigned_input(const BoxScope &boxes, const char *id, float width,
-                            unsigned &field, const char *tooltip)
+                            unsigned &field, ImFont *mono_font,
+                            const char *tooltip)
 {
   NumberBox &box = boxes.box(id);
   if(!box.focused && box.message.empty())
@@ -150,9 +157,13 @@ bool compact_unsigned_input(const BoxScope &boxes, const char *id, float width,
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.36f, 0.14f, 0.14f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, theme_colors().error_red);
   }
+  if(mono_font != nullptr)
+    ImGui::PushFont(mono_font);
   ImGui::SetNextItemWidth(width);
   const bool changed = ImGui::InputText(id, box.text.data(), box.text.size());
   box.focused = ImGui::IsItemActive();
+  if(mono_font != nullptr)
+    ImGui::PopFont();
   if(has_error)
     ImGui::PopStyleColor(2);
 
@@ -395,19 +406,36 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
     pending_focus_panel_ = nullptr;
   }
 
+  bool preview_mode = controller.working_preview();
+  bool show_tracks = tracks_panel_.display().visible;
+  bool show_heatmap = heatmap_panel_.display().visible;
   count(kViewport,
-        viewport_panel_.draw(scene_texture, limits, &panel_open_[kViewport]));
-  count(kRun, run_panel_.draw(model, controller, &panel_open_[kRun]));
-  count(kResults, results_panel_.draw(controller, &panel_open_[kResults]));
-  count(kGeometry, geometry_panel_.draw(model, preview, controller,
+        viewport_panel_.draw(scene_texture, limits, &panel_open_[kViewport],
+                             &preview_mode, &show_tracks, &show_heatmap));
+  if(preview_mode != controller.working_preview())
+    controller.show_working_preview(preview_mode);
+  tracks_panel_.display().visible = show_tracks;
+  heatmap_panel_.display().visible = show_heatmap;
+
+  count(kRun, run_panel_.draw(model, controller, fonts_, &panel_open_[kRun]));
+
+  bool export_csv_requested = false;
+  count(kResults,
+        results_panel_.draw(model, controller, fonts_, &export_csv_requested,
+                            &panel_open_[kResults]));
+  if(export_csv_requested)
+    trigger_export_csv(files, controller);
+
+  count(kGeometry, geometry_panel_.draw(model, preview, controller, fonts_,
                                         &panel_open_[kGeometry]));
-  count(kSource, source_panel_.draw(model, &panel_open_[kSource]));
-  count(kPhysics, physics_panel_.draw(model, &panel_open_[kPhysics]));
+  count(kSource, source_panel_.draw(model, fonts_, &panel_open_[kSource]));
+  count(kPhysics, physics_panel_.draw(model, fonts_, &panel_open_[kPhysics]));
   count(kTallies,
-        tallies_panel_.draw(model, controller, &panel_open_[kTallies]));
+        tallies_panel_.draw(model, controller, fonts_, &panel_open_[kTallies]));
   count(kHeatmap,
-        heatmap_panel_.draw(model, controller, &panel_open_[kHeatmap]));
-  count(kTracks, tracks_panel_.draw(model, controller, &panel_open_[kTracks]));
+        heatmap_panel_.draw(model, controller, fonts_, &panel_open_[kHeatmap]));
+  count(kTracks,
+        tracks_panel_.draw(model, controller, fonts_, &panel_open_[kTracks]));
 
   frame_times_ms_[static_cast<size_t>(history_offset_)] =
       frame_time_seconds * 1000.0f;
@@ -419,7 +447,7 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
   if(show_stats_)
     draw_stats_window(frame_time_seconds);
   if(show_attenuation_)
-    attenuation_panel_.draw(materials, &show_attenuation_);
+    attenuation_panel_.draw(materials, fonts_, &show_attenuation_);
 
   if(show_imgui_demo_)
     ImGui::ShowDemoWindow(&show_imgui_demo_);
@@ -540,9 +568,9 @@ void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
   ImGuiViewport *viewport = ImGui::GetMainViewport();
   const ImGuiStyle &style = ImGui::GetStyle();
   const ThemeColors &c = theme_colors();
-  const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
+  const float scale = ui_scale();
   const float toolbar_height =
-      ImGui::GetFrameHeight() + style.FramePadding.y * 2.0f + 2.0f;
+      ImGui::GetFrameHeight() + style.FramePadding.y * 2.0f + 2.0f * scale;
 
   constexpr ImGuiWindowFlags kBarFlags =
       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
@@ -563,13 +591,13 @@ void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
     return;
   }
 
-  // Scenario filename + dirty badge.
+  // Scenario filename + dirty badge + editable scenario name popover.
   const std::string full_path =
       files.path().empty() ? std::string() : path_text(files.path());
   const std::string short_name =
       files.path().empty()
           ? std::string("Untitled")
-          : truncate_label(path_text(files.path().filename()), 26);
+          : truncate_label(path_text(files.path().filename()), 22);
   if(fonts_.semibold != nullptr)
     ImGui::PushFont(fonts_.semibold);
   ImGui::AlignTextToFramePadding();
@@ -583,9 +611,38 @@ void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
 
   if(model.dirty())
   {
-    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::SameLine(0.0f, 3.0f * scale);
     ImGui::TextColored(c.warning_amber, "*");
     ImGui::SetItemTooltip("Unsaved changes");
+  }
+
+  ImGui::SameLine();
+  const std::string display_scen_name =
+      model.scenario().name.empty() ? std::string("<unnamed>")
+                                    : truncate_label(model.scenario().name, 20);
+  const bool name_invalid = model.scenario().name.empty();
+  if(name_invalid)
+    ImGui::PushStyleColor(ImGuiCol_Text, c.error_red);
+  if(ImGui::Button((display_scen_name + "##edit_scenario_name").c_str()))
+    ImGui::OpenPopup("##scenario_name_popover");
+  if(name_invalid)
+    ImGui::PopStyleColor();
+  ImGui::SetItemTooltip("Scenario name: %s (click to edit)",
+                        model.scenario().name.empty()
+                            ? "<unnamed>"
+                            : model.scenario().name.c_str());
+
+  const BoxScope boxes(toolbar_boxes_, model);
+  if(ImGui::BeginPopup("##scenario_name_popover"))
+  {
+    ImGui::TextUnformatted("Scenario name");
+    ImGui::SetNextItemWidth(260.0f * scale);
+    string_box(boxes, "##toolbar_scenario_name", model.edit().name);
+    const std::vector<std::string> general =
+        model.section_problems(ScenarioSection::general);
+    if(!general.empty())
+      draw_validation_banner(general);
+    ImGui::EndPopup();
   }
 
   ImGui::SameLine();
@@ -657,25 +714,26 @@ void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
   ImGui::SameLine();
 
   // Compact quick controls: Histories & Threads using NumberBox strict parsing.
-  const BoxScope boxes(toolbar_boxes_, model);
   ImGui::TextUnformatted("Histories");
-  ImGui::SameLine(0.0f, 4.0f);
+  ImGui::SameLine(0.0f, 4.0f * scale);
   compact_u64_input(boxes, "##toolbar_histories", 88.0f * scale,
-                    model.edit().histories, "Number of histories to simulate");
+                    model.edit().histories, fonts_.mono,
+                    "Number of histories to simulate");
 
   ImGui::SameLine();
   ImGui::TextUnformatted("Threads");
-  ImGui::SameLine(0.0f, 4.0f);
+  ImGui::SameLine(0.0f, 4.0f * scale);
   ImGui::BeginDisabled(busy);
   const unsigned hw_cores = std::max(1u, std::thread::hardware_concurrency());
   const std::string threads_tip =
       "Worker threads (0 = Auto, " + std::to_string(hw_cores) + " cores)";
   compact_unsigned_input(boxes, "##toolbar_threads", 48.0f * scale,
-                         controller.parameters().threads, threads_tip.c_str());
+                         controller.parameters().threads, fonts_.mono,
+                         threads_tip.c_str());
   ImGui::EndDisabled();
   if(controller.parameters().threads == 0)
   {
-    ImGui::SameLine(0.0f, 4.0f);
+    ImGui::SameLine(0.0f, 4.0f * scale);
     ImGui::TextColored(c.muted_text, "Auto (%u)", hw_cores);
   }
 
@@ -687,9 +745,11 @@ void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
   const LiveRunView live = controller.live_view(model.scenario());
   if(busy)
   {
-    draw_spinner(6.5f * scale, ImGui::ColorConvertFloat4ToU32(
-                                   status_state_color(live.state, c)));
-    ImGui::SameLine(0.0f, 6.0f);
+    draw_spinner(
+        6.5f * scale,
+        ImGui::ColorConvertFloat4ToU32(status_state_color(live.state, c)),
+        scale);
+    ImGui::SameLine(0.0f, 6.0f * scale);
   }
 
   const char *stage_badge = "Idle";
@@ -708,8 +768,10 @@ void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
 
   const float avail = ImGui::GetContentRegionAvail().x;
   const std::string elapsed_text = format_duration(live.live_elapsed_seconds);
-  const float elapsed_w = ImGui::CalcTextSize(elapsed_text.c_str()).x + 10.0f;
-  const float bar_w = std::min(150.0f * scale, avail - elapsed_w - 16.0f);
+  const float elapsed_w =
+      ImGui::CalcTextSize(elapsed_text.c_str()).x + 10.0f * scale;
+  const float bar_w =
+      std::min(150.0f * scale, avail - elapsed_w - 16.0f * scale);
   if(bar_w >= 48.0f * scale)
   {
     ImGui::SameLine();
@@ -746,9 +808,9 @@ void Ui::draw_bottom_status_bar(bool data_loading,
   ImGuiViewport *viewport = ImGui::GetMainViewport();
   const ImGuiStyle &style = ImGui::GetStyle();
   const ThemeColors &c = theme_colors();
-  const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
+  const float scale = ui_scale();
   const float status_height =
-      ImGui::GetFrameHeight() + style.FramePadding.y * 1.5f + 2.0f;
+      ImGui::GetFrameHeight() + style.FramePadding.y * 1.5f + 2.0f * scale;
 
   constexpr ImGuiWindowFlags kBarFlags =
       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
@@ -775,7 +837,7 @@ void Ui::draw_bottom_status_bar(bool data_loading,
   if(data_loading)
   {
     ImGui::TextColored(c.accent, "Loading data");
-    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::SameLine(0.0f, 6.0f * scale);
     const float phase =
         0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 3.5f);
     const float bar_h = ImGui::GetFrameHeight() * 0.6f;
@@ -1184,7 +1246,7 @@ void Ui::draw_fallback_path_modal(const FileModel & /*files*/)
   }
 
   ImGui::TextUnformatted(prompt);
-  const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
+  const float scale = ui_scale();
   ImGui::SetNextItemWidth(420.0f * scale);
   const bool enter_pressed = ImGui::InputTextWithHint(
       "##fallback_path", hint, fallback_path_buf_.data(),
@@ -1283,7 +1345,7 @@ void Ui::draw_close_guard(FileModel &files, EditModel &model)
 
   if(files.path().empty())
   {
-    const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
+    const float scale = ui_scale();
     ImGui::SetNextItemWidth(340.0f * scale);
     ImGui::InputTextWithHint(
         "##close_guard_path", "path to save this scenario to",

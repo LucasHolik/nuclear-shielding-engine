@@ -707,6 +707,7 @@ int main(int argc, char **argv)
           scene.set_track_segments(nse::app::build_track_segments(
               payload ? *payload : nse::app::TracksSnapshot{}, frame.mapping,
               intensity));
+        scene.set_track_visible(ui.track_display().visible);
         scene.set_track_fade(nse::app::track_fade_uniform(
             ui.track_display(), payload ? payload->tracks.size() : 0));
         // THE SLICE'S TWO STREAMS, EACH REBUILT ONLY WHEN ITS OWN KEY MOVED

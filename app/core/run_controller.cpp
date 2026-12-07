@@ -587,6 +587,7 @@ LiveRunView RunController::build_live_view(const sim::Scenario *working) const
 {
   LiveRunView view;
   view.state = state_;
+  view.compiling = compiling_;
   view.apply_pending = pending_.has_value();
   view.stale = working != nullptr ? results_stale(*working) : false;
 
