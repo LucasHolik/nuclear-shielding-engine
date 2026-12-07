@@ -42,7 +42,8 @@ public:
   // over from the old axis is one the new one may not have, which the label
   // shows and the export writes as a file with no rows.
   // Returns whether the BODY ran (G5-D8's coverage counter).
-  bool draw(EditModel &model, RunController &controller);
+  bool draw(EditModel &model, RunController &controller,
+            bool *p_open = nullptr);
 
 private:
   NumberBoxes boxes_;

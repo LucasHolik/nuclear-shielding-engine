@@ -7,11 +7,14 @@
 
 namespace nse::app
 {
-bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits)
+bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits,
+                         bool *p_open)
 {
   request_ = {};
   draw_list_ = nullptr;
-  const bool body = ImGui::Begin("Viewport");
+  if(p_open != nullptr && !*p_open)
+    return false;
+  const bool body = ImGui::Begin("Viewport", p_open);
   if(body)
   {
     request_.input.reset = ImGui::Button("Reset view");

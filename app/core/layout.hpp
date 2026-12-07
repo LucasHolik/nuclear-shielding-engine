@@ -32,7 +32,21 @@ namespace nse::app
 //      Never actually written to an ini - it is the version every layout
 //      predating G6f is treated as, which `layout_decision` spells 0.
 //   2  G6f adds Heatmap.
-inline constexpr int kLayoutVersion = 2;
+//   3  GUI Overhaul Part 5: three-zone workstation layout (9 docked panels:
+//      Viewport, Results, Run, Geometry, Source, Physics & VR, Tallies,
+//      Heatmap, Tracks; Files retired; Stats and Attenuation moved to tool
+//      windows).
+inline constexpr int kLayoutVersion = 3;
+
+enum class LayoutPreset
+{
+  standard,
+  split_analysis,
+  focus_3d
+};
+
+// Human-readable name for `preset`, used in the View -> Layout Preset menu.
+const char *layout_preset_name(LayoutPreset preset) noexcept;
 
 struct LayoutDecision
 {

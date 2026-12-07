@@ -14,9 +14,11 @@
 namespace nse::app
 {
 
-bool RunPanel::draw(EditModel &model, RunController &controller)
+bool RunPanel::draw(EditModel &model, RunController &controller, bool *p_open)
 {
-  if(!ImGui::Begin("Run"))
+  if(p_open != nullptr && !*p_open)
+    return false;
+  if(!ImGui::Begin("Run", p_open))
   {
     ImGui::End();
     return false;

@@ -276,9 +276,9 @@ refuses("a base with extra lines" "${code}" "${text}"
 #    on coverage rather than on whether a result was drawn, and a red check
 #    pointing at the wrong thing is barely better than a green one. Driven one
 #    frame under the floor, which is the side an off-by-one lands on.
-drive(frames "${CASK}" "" code text -DFRAMES=55)
-refuses("a 55-frame budget" "${code}" "${text}"
-        "below the 56 the"
+drive(frames "${CASK}" "" code text -DFRAMES=40)
+refuses("a 40-frame budget" "${code}" "${text}"
+        "below the 41 the"
         "the arm would fail on panel coverage instead")
 
 # 9. RULE 4, THE HISTORY COUNT. The committed cask gates its recorder at 8

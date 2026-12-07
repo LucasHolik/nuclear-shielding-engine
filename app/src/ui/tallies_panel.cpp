@@ -118,9 +118,12 @@ void flux_tally(const BoxScope &boxes, const char *name,
 
 } // namespace
 
-bool TalliesPanel::draw(EditModel &model, RunController &controller)
+bool TalliesPanel::draw(EditModel &model, RunController &controller,
+                        bool *p_open)
 {
-  if(!ImGui::Begin("Tallies"))
+  if(p_open != nullptr && !*p_open)
+    return false;
+  if(!ImGui::Begin("Tallies", p_open))
   {
     ImGui::End();
     return false;

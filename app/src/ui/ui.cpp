@@ -1,14 +1,17 @@
 #include "ui/ui.hpp"
 
+#include "budget.hpp"
 #include "edit_model.hpp"
 #include "file_model.hpp"
 #include "layout.hpp"
+#include "preset_materials.hpp"
 #include "run_controller.hpp"
+#include "settings.hpp"
 
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
-#include <imgui_internal.h> // DockBuilder API (default dock layout)
+#include <imgui_internal.h> // DockBuilder API and BeginViewportSideBar
 #include <implot.h>
 
 #include <algorithm>
@@ -16,7 +19,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <string>
+#include <string_view>
+#include <thread>
 #include <utility>
+#include <vector>
 
 namespace nse::app
 {
@@ -24,10 +31,6 @@ namespace nse::app
 namespace
 {
 
-// THE LAYOUT VERSION'S FOUR CALLBACKS (Phase 9 G6f-D8). ImGui's settings
-// handler is a C interface, so `UserData` is the int the handler reads into and
-// the rule that decides what to do with it is `layout_decision` in the core -
-// G5-D2's split, applied to a layout: the panel plumbs and the core decides.
 constexpr const char *kLayoutSettingsType = "NseLayout";
 
 void layout_settings_clear(ImGuiContext *, ImGuiSettingsHandler *handler)
@@ -44,18 +47,6 @@ void *layout_settings_read_open(ImGuiContext *, ImGuiSettingsHandler *handler,
 void layout_settings_read_line(ImGuiContext *, ImGuiSettingsHandler *,
                                void *entry, const char *line)
 {
-  // Never guess: a line this does not recognise leaves the version alone, and
-  // an ini with no `Version=` at all keeps the 0 that means "older than G6f".
-  //
-  // `std::sscanf` IS THE PORTABLE READ of a fixed literal this build itself
-  // wrote (the write handler below is its only producer), so MSVC's "unsafe"
-  // advice does not apply and the alternative - `sscanf_s`, which takes a
-  // buffer size after the int and does not exist anywhere else - would be a
-  // second spelling of one line, kept in step by hand. MSVC deprecates the
-  // portable call anyway and (under /WX) errors on C4996, so it is silenced
-  // JUST HERE rather than by defining _CRT_SECURE_NO_WARNINGS across the
-  // build - the same local suppression budget.cpp and main.cpp make for
-  // std::getenv.
   int version = 0;
 #if defined(_MSC_VER)
 #pragma warning(push)
@@ -72,15 +63,168 @@ void layout_settings_read_line(ImGuiContext *, ImGuiSettingsHandler *,
 void layout_settings_write_all(ImGuiContext *, ImGuiSettingsHandler *handler,
                                ImGuiTextBuffer *out)
 {
-  // NEVER BEHIND WHAT THE FILE ALREADY CARRIED, which is the core's rule and
-  // not this function's (the G6f review). Writing this build's number
-  // unconditionally left a LATER build's layout in place with its version
-  // lowered, so that build rebuilt and lost the user's arrangement every time
-  // the two were used in turn - the loop `layout_decision` refuses to enter,
-  // re-entered one seam down. A rebuild is where the number legitimately comes
-  // back to this build's, and `draw()` sets it there.
   out->appendf("[%s][Data]\nVersion=%d\n\n", handler->TypeName,
                layout_version_to_store(*static_cast<int *>(handler->UserData)));
+}
+
+void copy_text_to_buf(std::string_view text, std::array<char, 1024> &buf)
+{
+  const std::size_t n = std::min(text.size(), buf.size() - 1);
+  std::copy_n(text.begin(), n, buf.begin());
+  buf[n] = '\0';
+}
+
+const char *shortcut_label(const char *mac_label, const char *other_label)
+{
+  return ImGui::GetIO().ConfigMacOSXBehaviors ? mac_label : other_label;
+}
+
+void draw_spinner(float radius, ImU32 color)
+{
+  const ImVec2 pos = ImGui::GetCursorScreenPos();
+  const float line_h = ImGui::GetFrameHeight();
+  const ImVec2 centre(pos.x + radius + 1.0f, pos.y + line_h * 0.5f);
+  ImDrawList *draw_list = ImGui::GetWindowDrawList();
+  const float t = static_cast<float>(ImGui::GetTime()) * 6.0f;
+  constexpr int kSegments = 18;
+  constexpr float kArcSpan = 4.2f;
+  draw_list->PathClear();
+  for(int i = 0; i <= kSegments; ++i)
+  {
+    const float a = t + (static_cast<float>(i) / kSegments) * kArcSpan;
+    draw_list->PathLineTo(ImVec2(centre.x + std::cos(a) * radius,
+                                 centre.y + std::sin(a) * radius));
+  }
+  draw_list->PathStroke(color, ImDrawFlags_None, 2.0f);
+  ImGui::Dummy(ImVec2(radius * 2.0f + 3.0f, line_h));
+}
+
+bool compact_u64_input(const BoxScope &boxes, const char *id, float width,
+                       std::uint64_t &field, const char *tooltip)
+{
+  NumberBox &box = boxes.box(id);
+  if(!box.focused && box.message.empty())
+    box.set(number_text(field));
+
+  const bool has_error = !box.message.empty();
+  if(has_error)
+  {
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.36f, 0.14f, 0.14f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, theme_colors().error_red);
+  }
+  ImGui::SetNextItemWidth(width);
+  const bool changed = ImGui::InputText(id, box.text.data(), box.text.size());
+  box.focused = ImGui::IsItemActive();
+  if(has_error)
+    ImGui::PopStyleColor(2);
+
+  bool written = false;
+  if(changed)
+  {
+    std::uint64_t value = field;
+    const NumberRead read = read_u64(box.view(), value);
+    box.message = read.message;
+    if(read.ok && value != field)
+    {
+      field = value;
+      written = true;
+    }
+  }
+  if(!box.message.empty())
+    ImGui::SetItemTooltip("Histories %s", box.message.c_str());
+  else if(tooltip != nullptr)
+    ImGui::SetItemTooltip("%s", tooltip);
+  return written;
+}
+
+bool compact_unsigned_input(const BoxScope &boxes, const char *id, float width,
+                            unsigned &field, const char *tooltip)
+{
+  NumberBox &box = boxes.box(id);
+  if(!box.focused && box.message.empty())
+    box.set(number_text(std::uint64_t{field}));
+
+  const bool has_error = !box.message.empty();
+  if(has_error)
+  {
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.36f, 0.14f, 0.14f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, theme_colors().error_red);
+  }
+  ImGui::SetNextItemWidth(width);
+  const bool changed = ImGui::InputText(id, box.text.data(), box.text.size());
+  box.focused = ImGui::IsItemActive();
+  if(has_error)
+    ImGui::PopStyleColor(2);
+
+  bool written = false;
+  if(changed)
+  {
+    unsigned value = field;
+    const NumberRead read = read_unsigned(box.view(), value);
+    box.message = read.message;
+    if(read.ok && value != field)
+    {
+      field = value;
+      written = true;
+    }
+  }
+  if(!box.message.empty())
+    ImGui::SetItemTooltip("Threads %s", box.message.c_str());
+  else if(tooltip != nullptr)
+    ImGui::SetItemTooltip("%s", tooltip);
+  return written;
+}
+
+std::string status_state_label(const LiveRunView &live)
+{
+  switch(live.state)
+  {
+  case RunState::idle:
+    return "Idle";
+  case RunState::compiling:
+    return "Compiling...";
+  case RunState::running:
+    if(live.counts.active_workers > 0)
+    {
+      return "Running (" + std::to_string(live.counts.active_workers) +
+             " threads)";
+    }
+    return "Running";
+  case RunState::cancelling:
+    return live.apply_pending ? "Restarting..." : "Stopping...";
+  case RunState::finished:
+    return "Done";
+  case RunState::failed:
+    return "Failed";
+  }
+  return "Unknown";
+}
+
+ImVec4 status_state_color(RunState state, const ThemeColors &c)
+{
+  switch(state)
+  {
+  case RunState::idle:
+    return c.muted_text;
+  case RunState::compiling:
+    return c.accent;
+  case RunState::running:
+    return c.ok_green;
+  case RunState::cancelling:
+    return c.warning_amber;
+  case RunState::finished:
+    return c.ok_green;
+  case RunState::failed:
+    return c.error_red;
+  }
+  return c.muted_text;
+}
+
+std::string truncate_label(const std::string &text, std::size_t max_chars)
+{
+  if(text.size() <= max_chars || max_chars < 4)
+    return text;
+  return text.substr(0, max_chars - 3) + "...";
 }
 
 } // namespace
@@ -94,8 +238,6 @@ Ui::Ui(GLFWwindow *window, const std::filesystem::path &exe_dir)
   ImGuiIO &io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
-  // REGISTERED BEFORE THE FIRST `NewFrame`, which is when ImGui loads the ini
-  // from disk - a handler added later would never see the file it is for.
   ImGuiSettingsHandler layout_handler;
   layout_handler.TypeName = kLayoutSettingsType;
   layout_handler.TypeHash = ImHashStr(kLayoutSettingsType);
@@ -109,12 +251,6 @@ Ui::Ui(GLFWwindow *window, const std::filesystem::path &exe_dir)
   ImGui_ImplGlfw_InitForOpenGL(window, true);
   ImGui_ImplOpenGL3_Init("#version 330");
 
-  // `ImGui_ImplGlfw_GetContentScaleForWindow` returns 1.0 on macOS and Wayland
-  // (where `io.DisplayFramebufferScale` already handles Retina/HiDPI texture
-  // density via `ImGuiBackendFlags_RendererHasTextures`) and the monitor scale
-  // on Windows and X11. Scaling `ImGuiStyle` and `FontScaleDpi` by that
-  // factor alone avoids double-scaling on Retina displays while keeping logical
-  // coordinates exact.
   const float raw_scale = ImGui_ImplGlfw_GetContentScaleForWindow(window);
   const float ui_scale = (std::isfinite(raw_scale) && raw_scale > 0.0f)
                              ? std::clamp(raw_scale, 1.0f, 3.0f)
@@ -151,106 +287,127 @@ void Ui::begin_frame()
   ImGui::NewFrame();
 }
 
-void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
-              float frame_time_seconds, const PresetMaterials *materials,
-              const SceneGeometry &preview, EditModel &model,
-              RunController &controller, FileModel &files)
+void Ui::ensure_dock_layout(unsigned int dockspace_id, bool scripted)
 {
-  const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
+  if(dock_layout_checked_ && !reset_layout_requested_)
+    return;
 
-  // THE DECISION IS THE CORE'S AND THE PLUMBING IS HERE (Phase 9 G6f-D8). It
-  // was "build the default layout when the dock root is empty", which is true
-  // on a first run and false ever after - so every panel added since a user's
-  // `imgui.ini` was written was invisible to that user, twice running. The rule
-  // now also reads the VERSION the handler above parsed out of that ini, and
-  // the Reset layout menu item forces it.
-  //
-  // ASKED ONCE PER SESSION PLUS ON EVERY RESET, not every frame: a freshly
-  // built node holds no windows until they have been `Begin`ed, so an
-  // unlatched "is the root empty" question would answer yes again on the next
-  // frame and rebuild the layout for ever.
-  if(!dock_layout_checked_ || reset_layout_requested_)
+  ImGuiDockNode *root = ImGui::DockBuilderGetNode(dockspace_id);
+  const LayoutDecision decision =
+      layout_decision(root == nullptr || root->IsEmpty(),
+                      stored_layout_version_, reset_layout_requested_);
+  dock_layout_checked_ = true;
+  reset_layout_requested_ = false;
+  if(!decision.rebuild)
+    return;
+
+  panel_open_.fill(true);
+  stored_layout_version_ = kLayoutVersion;
+  ImGui::MarkIniSettingsDirty();
+  ImGui::DockBuilderRemoveNode(dockspace_id);
+  ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
+  ImGui::DockBuilderSetNodeSize(dockspace_id,
+                                ImGui::GetMainViewport()->WorkSize);
+
+  float left_ratio = 0.25f;
+  float right_ratio_of_total = 0.25f;
+  if(layout_preset_ == LayoutPreset::focus_3d)
   {
-    ImGuiDockNode *root = ImGui::DockBuilderGetNode(dockspace_id);
-    const LayoutDecision decision =
-        layout_decision(root == nullptr || root->IsEmpty(),
-                        stored_layout_version_, reset_layout_requested_);
-    dock_layout_checked_ = true;
-    reset_layout_requested_ = false;
-    if(decision.rebuild)
-    {
-      stored_layout_version_ = kLayoutVersion;
-      ImGui::MarkIniSettingsDirty();
-      ImGui::DockBuilderRemoveNode(dockspace_id);
-      ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
-      ImGui::DockBuilderSetNodeSize(dockspace_id,
-                                    ImGui::GetMainViewport()->WorkSize);
-      ImGuiID center = dockspace_id;
-      const ImGuiID right = ImGui::DockBuilderSplitNode(
-          center, ImGuiDir_Right, 0.32f, nullptr, &center);
-      // THE RUN PANEL GETS A NODE OF ITS OWN, and that is a layout choice with
-      // a consequence at A6: ImGui SKIPS a docked window that is not the
-      // selected tab (Begin returns false and the body never runs), so a panel
-      // sharing a tab bar draws only when it is selected. Run is the one panel
-      // a user watches while something else is happening, so it sits above the
-      // tab bar rather than in it.
-      ImGuiID right_top = right;
-      const ImGuiID right_bottom = ImGui::DockBuilderSplitNode(
-          right, ImGuiDir_Down, 0.62f, nullptr, &right_top);
-      ImGui::DockBuilderDockWindow("Viewport", center);
-      // RESULTS SHARES THE CENTRE WITH THE VIEWPORT rather than joining the
-      // right column's tab bar, and that is a layout choice with a reason: it
-      // draws two tables and a spectrum, and the right column is a third of
-      // the window. It is a TAB of the centre node, so it draws when it is
-      // selected - which the scripted pass's focus cycle reaches, exactly as
-      // it does for the three sharing the column below.
-      ImGui::DockBuilderDockWindow("Results", center);
-      ImGui::DockBuilderDockWindow("Run", right_top);
-      // Stats, Attenuation and the four editing panels share the rest of the
-      // column as tabs. Six tabs in one node is a lot, and the alternative is
-      // worse: a second column would take the Viewport below a third of the
-      // window, and the panels a user edits in are the ones they open one at a
-      // time. The scripted pass's focus cycle reaches every one of them, which
-      // is what A14's coverage assertion rests on.
-      ImGui::DockBuilderDockWindow("Stats", right_bottom);
-      ImGui::DockBuilderDockWindow("Attenuation", right_bottom);
-      ImGui::DockBuilderDockWindow("Geometry", right_bottom);
-      ImGui::DockBuilderDockWindow("Source", right_bottom);
-      ImGui::DockBuilderDockWindow("Physics & VR", right_bottom);
-      ImGui::DockBuilderDockWindow("Tallies", right_bottom);
-      // The tenth panel joins the same node (G5e-D4). Seven tabs is more than
-      // six and the argument is unchanged: a second column would take the
-      // Viewport below a third of the window, and these are panels a user opens
-      // one at a time. The focus cycle walks the coverage array, so it reaches
-      // this one with no edit at all - which is what A14's coverage assertion
-      // rests on.
-      ImGui::DockBuilderDockWindow("Files", right_bottom);
-      // AND THE ELEVENTH (G6d). Eight tabs is more than seven and the argument
-      // has not changed: the Tracks panel is a table and a legend a user opens
-      // when they want to know what the picture in the Viewport is, one at a
-      // time.
-      ImGui::DockBuilderDockWindow("Tracks", right_bottom);
-      // AND THE TWELFTH (G6f). Its own sentence, because the note that used to
-      // stand here - "this panel is invisible to anyone with an existing
-      // imgui.ini" - is what `kLayoutVersion` and the decision above answer:
-      // adding a panel BUMPS the version, and an older stored layout is
-      // rebuilt once. A panel added after this one has to bump it too, and
-      // that is the whole of the contract.
-      ImGui::DockBuilderDockWindow("Heatmap", right_bottom);
-      ImGui::DockBuilderFinish(dockspace_id);
-    }
+    left_ratio = 0.18f;
+    right_ratio_of_total = 0.20f;
+  }
+  const float right_ratio_of_rest =
+      right_ratio_of_total / std::max(0.05f, 1.0f - left_ratio);
+
+  ImGuiID rest = dockspace_id;
+  const ImGuiID left = ImGui::DockBuilderSplitNode(dockspace_id, ImGuiDir_Left,
+                                                   left_ratio, nullptr, &rest);
+  ImGuiID centre = rest;
+  const ImGuiID right = ImGui::DockBuilderSplitNode(
+      rest, ImGuiDir_Right, right_ratio_of_rest, nullptr, &centre);
+
+  ImGuiID right_top = right;
+  const ImGuiID right_bottom = ImGui::DockBuilderSplitNode(
+      right, ImGuiDir_Down, 0.65f, nullptr, &right_top);
+
+  // Left zone (~25%): Scenario Builder.
+  ImGui::DockBuilderDockWindow("Geometry", left);
+  ImGui::DockBuilderDockWindow("Source", left);
+  ImGui::DockBuilderDockWindow("Physics & VR", left);
+  ImGui::DockBuilderDockWindow("Tallies", left);
+
+  // Centre zone (~50%): Workspace.
+  if(layout_preset_ == LayoutPreset::split_analysis)
+  {
+    ImGuiID centre_top = centre;
+    const ImGuiID centre_bottom = ImGui::DockBuilderSplitNode(
+        centre, ImGuiDir_Down, 0.42f, nullptr, &centre_top);
+    ImGui::DockBuilderDockWindow("Viewport", centre_top);
+    ImGui::DockBuilderDockWindow("Results", centre_bottom);
+  }
+  else
+  {
+    ImGui::DockBuilderDockWindow("Viewport", centre);
+    ImGui::DockBuilderDockWindow("Results", centre);
   }
 
-  // THE MENU BAR AND EVERYTHING RAISED BESIDE IT RUNS EVERY FRAME, which is
-  // exactly why the close guard lives here and not in the Files panel
-  // (G5e-D4): ImGui skips a docked window that is not the selected tab, so a
-  // modal opened from a panel body would never appear on a frame that panel was
-  // not showing.
-  draw_menu_bar();
-  run_file_command(files, model, controller);
-  draw_close_guard(files, model);
+  // Right zone (~25%): Run on top (35%), 3D Overlays below (65%).
+  ImGui::DockBuilderDockWindow("Run", right_top);
+  ImGui::DockBuilderDockWindow("Heatmap", right_bottom);
+  ImGui::DockBuilderDockWindow("Tracks", right_bottom);
 
-  count(kViewport, viewport_panel_.draw(scene_texture, limits));
+  ImGui::DockBuilderFinish(dockspace_id);
+  if(!scripted)
+    pending_focus_panel_ = "Viewport";
+}
+
+void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
+              float frame_time_seconds, bool data_loading,
+              const PresetMaterials *materials, const SceneGeometry &preview,
+              EditModel &model, RunController &controller, FileModel &files,
+              AppSettings &settings, const std::filesystem::path &settings_file,
+              const std::filesystem::path &default_recent_file,
+              int monitor_refresh_hz, bool scripted)
+{
+  // Persistent chrome is submitted in vertical order before
+  // DockSpaceOverViewport so BeginViewportSideBar accumulates non-overlapping
+  // insets cleanly.
+  draw_menu_bar(model, controller, files, settings);
+  draw_top_toolbar(data_loading, model, controller, files);
+  draw_bottom_status_bar(data_loading, materials, model, controller);
+
+  const ImGuiID dockspace_id =
+      ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None);
+  ensure_dock_layout(dockspace_id, scripted);
+
+  handle_shortcuts(data_loading, model, controller, files, settings);
+  run_file_command(files, model, controller);
+  draw_fallback_path_modal(files);
+  draw_apply_confirm(model, controller);
+  draw_error_notice();
+  draw_close_guard(files, model);
+  settings_modal_.draw(settings, settings_file, default_recent_file,
+                       monitor_refresh_hz, scripted, controller, files);
+
+  if(pending_focus_panel_ != nullptr && !scripted)
+  {
+    ImGui::SetWindowFocus(pending_focus_panel_);
+    pending_focus_panel_ = nullptr;
+  }
+
+  count(kViewport,
+        viewport_panel_.draw(scene_texture, limits, &panel_open_[kViewport]));
+  count(kRun, run_panel_.draw(model, controller, &panel_open_[kRun]));
+  count(kResults, results_panel_.draw(controller, &panel_open_[kResults]));
+  count(kGeometry, geometry_panel_.draw(model, preview, controller,
+                                        &panel_open_[kGeometry]));
+  count(kSource, source_panel_.draw(model, &panel_open_[kSource]));
+  count(kPhysics, physics_panel_.draw(model, &panel_open_[kPhysics]));
+  count(kTallies,
+        tallies_panel_.draw(model, controller, &panel_open_[kTallies]));
+  count(kHeatmap,
+        heatmap_panel_.draw(model, controller, &panel_open_[kHeatmap]));
+  count(kTracks, tracks_panel_.draw(model, controller, &panel_open_[kTracks]));
 
   frame_times_ms_[static_cast<size_t>(history_offset_)] =
       frame_time_seconds * 1000.0f;
@@ -259,140 +416,676 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
   history_count_ =
       std::min(history_count_ + 1, static_cast<int>(frame_times_ms_.size()));
 
-  const bool stats_body = ImGui::Begin("Stats");
-  count(kStats, stats_body);
-  if(stats_body)
-  {
-    ImGui::Text("frame time: %.2f ms (%.0f FPS)",
-                static_cast<double>(frame_time_seconds) * 1000.0,
-                frame_time_seconds > 0.0f
-                    ? 1.0 / static_cast<double>(frame_time_seconds)
-                    : 0.0);
-    if(ImPlot::BeginPlot("##frame_times", ImVec2(-1.0f, -1.0f)))
-    {
-      ImPlot::SetupAxes("frame", "ms", ImPlotAxisFlags_AutoFit,
-                        ImPlotAxisFlags_AutoFit);
-      ImPlotSpec spec;
-      spec.Offset = history_count_ == static_cast<int>(frame_times_ms_.size())
-                        ? history_offset_
-                        : 0;
-      ImPlot::PlotLine("frame time", frame_times_ms_.data(), history_count_,
-                       1.0, 0.0, spec);
-      ImPlot::EndPlot();
-    }
-  }
-  ImGui::End();
-
-  // THE PANELS REPORT THEIR OWN BODIES, because only they know: each calls
-  // Begin itself, and Begin's answer is the thing being counted.
-  count(kRun, run_panel_.draw(model, controller));
-  count(kResults, results_panel_.draw(controller));
-  count(kAttenuation, attenuation_panel_.draw(materials));
-  count(kGeometry, geometry_panel_.draw(model, preview, controller));
-  count(kSource, source_panel_.draw(model));
-  count(kPhysics, physics_panel_.draw(model));
-  count(kTallies, tallies_panel_.draw(model, controller));
-  count(kFiles, files_panel_.draw(files, model, controller));
-  count(kTracks, tracks_panel_.draw(model, controller));
-  count(kHeatmap, heatmap_panel_.draw(model, controller));
+  if(show_stats_)
+    draw_stats_window(frame_time_seconds);
+  if(show_attenuation_)
+    attenuation_panel_.draw(materials, &show_attenuation_);
 
   if(show_imgui_demo_)
-  {
     ImGui::ShowDemoWindow(&show_imgui_demo_);
-  }
   if(show_implot_demo_)
-  {
     ImPlot::ShowDemoWindow(&show_implot_demo_);
-  }
   ++frames_drawn_;
 }
 
-void Ui::draw_menu_bar()
+void Ui::draw_menu_bar(EditModel &model, RunController &controller,
+                       FileModel &files, const AppSettings &settings)
 {
   if(!ImGui::BeginMainMenuBar())
     return;
+
   if(ImGui::BeginMenu("File"))
   {
-    // THE SAME FOUR COMMANDS THE PANEL CARRIES, and not a second
-    // implementation of them: a menu item RECORDS the command the panel's
-    // buttons record, and `run_file_command` below is the one place any of
-    // them happens. A menu is where a user looks first; the panel is where the
-    // path, the recent list and the messages are.
-    if(ImGui::MenuItem("New"))
-      files_panel_.request(FileCommand::create);
-    if(ImGui::MenuItem("Open"))
-      files_panel_.request(FileCommand::open);
-    ImGui::SetItemTooltip("Opens the path in the Files panel's field.");
-    // NOT GREYED ON `dirty()`, deliberately: the panel's Save button is not,
-    // and one command behaving differently on two surfaces is the thing
-    // recording a command rather than doing it exists to prevent. A Save with
-    // nothing to save costs one verified write; a Save with no path is refused
-    // with the sentence that says to use Save As.
-    if(ImGui::MenuItem("Save"))
-      files_panel_.request(FileCommand::save);
-    if(ImGui::MenuItem("Save As"))
-      files_panel_.request(FileCommand::save_as);
+    if(ImGui::MenuItem("New", shortcut_label("Cmd+N", "Ctrl+N")))
+      queued_file_request_ = {FileCommand::create, {}};
+    if(ImGui::MenuItem("Open...", shortcut_label("Cmd+O", "Ctrl+O")))
+      trigger_open(files);
+
+    if(ImGui::BeginMenu("Open Recent"))
+    {
+      if(files.recent().empty())
+      {
+        ImGui::MenuItem("(empty)", nullptr, false, false);
+      }
+      else
+      {
+        for(std::size_t i = 0; i < files.recent().size(); ++i)
+        {
+          const std::filesystem::path &recent = files.recent()[i];
+          ImGui::PushID(static_cast<int>(i));
+          const std::string label = path_text(recent.filename());
+          if(ImGui::MenuItem(label.c_str()))
+            queued_file_request_ = {FileCommand::open, recent};
+          ImGui::SetItemTooltip("%s", path_text(recent).c_str());
+          ImGui::PopID();
+        }
+      }
+      ImGui::EndMenu();
+    }
+
+    ImGui::Separator();
+    if(ImGui::MenuItem("Save", shortcut_label("Cmd+S", "Ctrl+S")))
+      trigger_save(files, model);
+    if(ImGui::MenuItem("Save As...",
+                       shortcut_label("Shift+Cmd+S", "Shift+Ctrl+S")))
+      trigger_save_as(files, model);
+
+    const bool can_revert = model.dirty() && !files.path().empty();
+    if(ImGui::MenuItem("Revert to Saved", nullptr, false, can_revert))
+      model.revert();
+
+    ImGui::Separator();
+    if(ImGui::MenuItem("Export Results CSV...", nullptr, false,
+                       controller.can_export()))
+      trigger_export_csv(files, controller);
+
+    ImGui::Separator();
+    if(ImGui::MenuItem("Quit", shortcut_label("Cmd+Q", "Ctrl+Q")))
+      trigger_quit(model);
+
     ImGui::EndMenu();
   }
+
   if(ImGui::BeginMenu("View"))
   {
-    // O7's OTHER HALF (Phase 9 G6f-D8). The version rule above rebuilds the
-    // layout when the panel set has moved; this is the door for everything
-    // else - a column dragged somewhere unusable, a panel closed and lost, a
-    // layout inherited from a screen that is no longer attached. It records
-    // the request and the rebuild happens in `draw()`, through the SAME
-    // function the automatic decision goes through.
-    if(ImGui::MenuItem("Reset layout"))
+    for(std::size_t i = 0; i < kPanelCount; ++i)
+      ImGui::MenuItem(coverage_[i].name, nullptr, &panel_open_[i]);
+
+    ImGui::Separator();
+    if(ImGui::BeginMenu("Layout Preset"))
+    {
+      for(const LayoutPreset preset :
+          {LayoutPreset::standard, LayoutPreset::split_analysis,
+           LayoutPreset::focus_3d})
+      {
+        const bool selected = layout_preset_ == preset;
+        if(ImGui::MenuItem(layout_preset_name(preset), nullptr, selected))
+        {
+          layout_preset_ = preset;
+          reset_layout_requested_ = true;
+        }
+      }
+      ImGui::EndMenu();
+    }
+    if(ImGui::MenuItem("Reset Layout"))
       reset_layout_requested_ = true;
-    ImGui::SetItemTooltip("Put every panel back where this build's default "
-                          "layout puts it. Your own arrangement is lost.");
+    ImGui::SetItemTooltip("Restore all panels to the active preset layout.");
+
+    ImGui::Separator();
+    ImGui::MenuItem("Performance Stats", nullptr, &show_stats_);
     ImGui::EndMenu();
   }
+
+  if(ImGui::BeginMenu("Tools"))
+  {
+    ImGui::MenuItem("Attenuation Calculator", nullptr, &show_attenuation_);
+    if(ImGui::MenuItem("Settings..."))
+      settings_modal_.open(settings);
+    ImGui::EndMenu();
+  }
+
   if(ImGui::BeginMenu("Debug"))
   {
-    ImGui::MenuItem("ImGui demo", nullptr, &show_imgui_demo_);
-    ImGui::MenuItem("ImPlot demo", nullptr, &show_implot_demo_);
+    ImGui::MenuItem("ImGui Demo", nullptr, &show_imgui_demo_);
+    ImGui::MenuItem("ImPlot Demo", nullptr, &show_implot_demo_);
     ImGui::EndMenu();
   }
+
   ImGui::EndMainMenuBar();
+}
+
+void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
+                          RunController &controller, const FileModel &files)
+{
+  ImGuiViewport *viewport = ImGui::GetMainViewport();
+  const ImGuiStyle &style = ImGui::GetStyle();
+  const ThemeColors &c = theme_colors();
+  const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
+  const float toolbar_height =
+      ImGui::GetFrameHeight() + style.FramePadding.y * 2.0f + 2.0f;
+
+  constexpr ImGuiWindowFlags kBarFlags =
+      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNavFocus;
+
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, c.toolbar_bg);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                      ImVec2(style.WindowPadding.x, style.FramePadding.y));
+  const bool open =
+      ImGui::BeginViewportSideBar("##TopSimulationToolbar", viewport,
+                                  ImGuiDir_Up, toolbar_height, kBarFlags);
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+
+  if(!open)
+  {
+    ImGui::End();
+    return;
+  }
+
+  // Scenario filename + dirty badge.
+  const std::string full_path =
+      files.path().empty() ? std::string() : path_text(files.path());
+  const std::string short_name =
+      files.path().empty()
+          ? std::string("Untitled")
+          : truncate_label(path_text(files.path().filename()), 26);
+  if(fonts_.semibold != nullptr)
+    ImGui::PushFont(fonts_.semibold);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(short_name.c_str());
+  if(fonts_.semibold != nullptr)
+    ImGui::PopFont();
+  if(full_path.empty())
+    ImGui::SetItemTooltip("Untitled scenario (not saved yet)");
+  else
+    ImGui::SetItemTooltip("%s", full_path.c_str());
+
+  if(model.dirty())
+  {
+    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::TextColored(c.warning_amber, "*");
+    ImGui::SetItemTooltip("Unsaved changes");
+  }
+
+  ImGui::SameLine();
+  ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+  ImGui::SameLine();
+
+  const std::string over_budget = controller.refuse_footprint(model.scenario());
+  const bool runnable = model.runnable() && over_budget.empty();
+  const bool busy = controller.busy();
+  const bool can_run = !data_loading && runnable && !busy;
+  const bool stale = controller.results_stale(model.scenario());
+  const bool can_apply = !data_loading && runnable && stale;
+
+  // Run (accent green).
+  ImGui::BeginDisabled(!can_run);
+  ImGui::PushStyleColor(ImGuiCol_Button, c.run_green);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c.run_green_hover);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, c.run_green_active);
+  if(ImGui::Button("Run"))
+    controller.start(model.scenario());
+  ImGui::PopStyleColor(3);
+  ImGui::EndDisabled();
+  if(data_loading)
+    ImGui::SetItemTooltip("Waiting for nuclear data to finish loading.");
+  else if(!over_budget.empty())
+    ImGui::SetItemTooltip("%s", over_budget.c_str());
+  else if(!model.runnable())
+    ImGui::SetItemTooltip("Fix validation issues before running.");
+  else
+    ImGui::SetItemTooltip("Start simulation (%s)",
+                          shortcut_label("F5 / Cmd+R", "F5 / Ctrl+R"));
+
+  // Stop (amber / red).
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!busy);
+  const bool stopping = controller.state() == RunState::cancelling;
+  ImGui::PushStyleColor(ImGuiCol_Button, stopping ? c.stop_red : c.stop_amber);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                        stopping ? c.stop_red_hover : c.stop_amber_hover);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, c.stop_red);
+  if(ImGui::Button("Stop"))
+    controller.request_stop();
+  ImGui::PopStyleColor(3);
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Stop simulation (%s)",
+                        shortcut_label("Esc / Cmd+.", "Esc / Ctrl+."));
+
+  // Apply (accent blue).
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!can_apply);
+  ImGui::PushStyleColor(ImGuiCol_Button, c.accent);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c.accent_hover);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, c.accent_active);
+  if(ImGui::Button("Apply"))
+  {
+    if(busy)
+      apply_confirm_requested_ = true;
+    else
+      controller.start(model.scenario());
+  }
+  ImGui::PopStyleColor(3);
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip(
+      busy ? "Stop the run in flight and start with the edited scenario."
+           : "Re-run with the edited scenario.");
+
+  ImGui::SameLine();
+  ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+  ImGui::SameLine();
+
+  // Compact quick controls: Histories & Threads using NumberBox strict parsing.
+  const BoxScope boxes(toolbar_boxes_, model);
+  ImGui::TextUnformatted("Histories");
+  ImGui::SameLine(0.0f, 4.0f);
+  compact_u64_input(boxes, "##toolbar_histories", 88.0f * scale,
+                    model.edit().histories, "Number of histories to simulate");
+
+  ImGui::SameLine();
+  ImGui::TextUnformatted("Threads");
+  ImGui::SameLine(0.0f, 4.0f);
+  ImGui::BeginDisabled(busy);
+  const unsigned hw_cores = std::max(1u, std::thread::hardware_concurrency());
+  const std::string threads_tip =
+      "Worker threads (0 = Auto, " + std::to_string(hw_cores) + " cores)";
+  compact_unsigned_input(boxes, "##toolbar_threads", 48.0f * scale,
+                         controller.parameters().threads, threads_tip.c_str());
+  ImGui::EndDisabled();
+  if(controller.parameters().threads == 0)
+  {
+    ImGui::SameLine(0.0f, 4.0f);
+    ImGui::TextColored(c.muted_text, "Auto (%u)", hw_cores);
+  }
+
+  ImGui::SameLine();
+  ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+  ImGui::SameLine();
+
+  // Inline live progress strip.
+  const LiveRunView live = controller.live_view(model.scenario());
+  if(busy)
+  {
+    draw_spinner(6.5f * scale, ImGui::ColorConvertFloat4ToU32(
+                                   status_state_color(live.state, c)));
+    ImGui::SameLine(0.0f, 6.0f);
+  }
+
+  const char *stage_badge = "Idle";
+  if(live.state == RunState::compiling)
+    stage_badge = "Compiling";
+  else if(live.state == RunState::running)
+    stage_badge = "Running";
+  else if(live.state == RunState::cancelling)
+    stage_badge = live.apply_pending ? "Restarting" : "Stopping";
+  else if(live.state == RunState::finished)
+    stage_badge = "Done";
+  else if(live.state == RunState::failed)
+    stage_badge = "Failed";
+
+  ImGui::TextColored(status_state_color(live.state, c), "%s", stage_badge);
+
+  const float avail = ImGui::GetContentRegionAvail().x;
+  const std::string elapsed_text = format_duration(live.live_elapsed_seconds);
+  const float elapsed_w = ImGui::CalcTextSize(elapsed_text.c_str()).x + 10.0f;
+  const float bar_w = std::min(150.0f * scale, avail - elapsed_w - 16.0f);
+  if(bar_w >= 48.0f * scale)
+  {
+    ImGui::SameLine();
+    const float fraction =
+        (live.state == RunState::compiling ||
+         live.counts.histories_requested == 0)
+            ? 0.0f
+            : static_cast<float>(live.simulated_rates.fraction);
+    const float bar_h = ImGui::GetFrameHeight() * 0.65f;
+    const float offset_y = (ImGui::GetFrameHeight() - bar_h) * 0.5f;
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + offset_y);
+    ImGui::ProgressBar(fraction, ImVec2(bar_w, bar_h), "");
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - offset_y);
+  }
+  else
+  {
+    ImGui::SameLine();
+  }
+  if(fonts_.mono != nullptr)
+    ImGui::PushFont(fonts_.mono);
+  ImGui::TextUnformatted(elapsed_text.c_str());
+  if(fonts_.mono != nullptr)
+    ImGui::PopFont();
+
+  ImGui::End();
+}
+
+void Ui::draw_bottom_status_bar(bool data_loading,
+                                const PresetMaterials *materials,
+                                const EditModel &model,
+                                const RunController &controller)
+{
+  ImGuiViewport *viewport = ImGui::GetMainViewport();
+  const ImGuiStyle &style = ImGui::GetStyle();
+  const ThemeColors &c = theme_colors();
+  const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
+  const float status_height =
+      ImGui::GetFrameHeight() + style.FramePadding.y * 1.5f + 2.0f;
+
+  constexpr ImGuiWindowFlags kBarFlags =
+      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNavFocus;
+
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, c.status_bar_bg);
+  ImGui::PushStyleVar(
+      ImGuiStyleVar_WindowPadding,
+      ImVec2(style.WindowPadding.x, style.FramePadding.y * 0.75f));
+  const bool open = ImGui::BeginViewportSideBar(
+      "##BottomStatusBar", viewport, ImGuiDir_Down, status_height, kBarFlags);
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+
+  if(!open)
+  {
+    ImGui::End();
+    return;
+  }
+
+  ImGui::AlignTextToFramePadding();
+
+  // 1. Nuclear data status.
+  if(data_loading)
+  {
+    ImGui::TextColored(c.accent, "Loading data");
+    ImGui::SameLine(0.0f, 6.0f);
+    const float phase =
+        0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 3.5f);
+    const float bar_h = ImGui::GetFrameHeight() * 0.6f;
+    const float offset_y = (ImGui::GetFrameHeight() - bar_h) * 0.5f;
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + offset_y);
+    ImGui::ProgressBar(phase, ImVec2(90.0f * scale, bar_h), "");
+    ImGui::SameLine();
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - offset_y);
+    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+    ImGui::SameLine();
+  }
+  else if(materials == nullptr || !materials->ok())
+  {
+    const char *err = materials != nullptr && !materials->error().empty()
+                          ? materials->error().c_str()
+                          : "Nuclear data failed to load.";
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.25f, 0.10f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                          ImVec4(0.58f, 0.33f, 0.14f, 1.0f));
+    if(ImGui::SmallButton("Data Warning"))
+    {
+      data_error_text_ = err;
+      data_error_open_requested_ = true;
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::SetItemTooltip("%s", err);
+    ImGui::SameLine();
+    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+    ImGui::SameLine();
+  }
+
+  // 2. Live run state, simulated / requested histories, elapsed, ETA.
+  const LiveRunView live = controller.live_view(model.scenario());
+  const std::string state_text = status_state_label(live);
+  ImGui::TextColored(status_state_color(live.state, c), "%s",
+                     state_text.c_str());
+  ImGui::SameLine();
+
+  const std::uint64_t denom = live.counts.histories_requested > 0
+                                  ? live.counts.histories_requested
+                                  : model.scenario().histories;
+  if(fonts_.mono != nullptr)
+    ImGui::PushFont(fonts_.mono);
+  ImGui::Text("%llu / %llu",
+              static_cast<unsigned long long>(live.counts.histories_simulated),
+              static_cast<unsigned long long>(denom));
+  if(fonts_.mono != nullptr)
+    ImGui::PopFont();
+
+  ImGui::SameLine();
+  ImGui::TextColored(
+      c.muted_text, "Elapsed %s | ETA %s",
+      format_duration(live.live_elapsed_seconds).c_str(),
+      live.simulated_rates.eta_available
+          ? format_duration(live.simulated_rates.eta_seconds).c_str()
+          : "-");
+
+  ImGui::SameLine();
+  ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+  ImGui::SameLine();
+
+  // 3. Memory footprint pill.
+  const sim::RunFootprint footprint =
+      sim::run_footprint(model.scenario(), controller.options());
+  const double ceiling = controller.budget().ceiling_bytes;
+  const double ratio = ceiling > 0.0 ? footprint.total_bytes / ceiling : 0.0;
+  const ImVec4 mem_color = ratio >= 1.0   ? c.error_red
+                           : ratio >= 0.8 ? c.warning_amber
+                                          : c.ok_green;
+  ImGui::TextColored(mem_color, "%s / %s",
+                     format_bytes(footprint.total_bytes).c_str(),
+                     format_bytes(ceiling).c_str());
+  ImGui::SetItemTooltip("Estimated run footprint (%llu copies) vs configured "
+                        "memory budget.",
+                        static_cast<unsigned long long>(footprint.copies));
+
+  ImGui::SameLine();
+  ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+  ImGui::SameLine();
+
+  // 4. Clickable validation-issues pill.
+  const std::size_t n_issues = model.problems().size();
+  const std::string issues_label = n_issues == 1
+                                       ? std::string("1 issue")
+                                       : std::to_string(n_issues) + " issues";
+  if(n_issues == 0)
+  {
+    ImGui::TextColored(c.ok_green, "%s", issues_label.c_str());
+    ImGui::SetItemTooltip("Scenario validation passed.");
+  }
+  else
+  {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.16f, 0.16f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                          ImVec4(0.60f, 0.22f, 0.22f, 1.0f));
+    if(ImGui::SmallButton(issues_label.c_str()))
+    {
+      if(!model.section_problems(ScenarioSection::geometry).empty())
+        focus_panel(kGeometry);
+      else if(!model.section_problems(ScenarioSection::source).empty())
+        focus_panel(kSource);
+      else if(!model.section_problems(ScenarioSection::physics).empty())
+        focus_panel(kPhysics);
+      else if(!model.section_problems(ScenarioSection::tallies).empty())
+        focus_panel(kTallies);
+      else
+        focus_panel(kRun);
+    }
+    ImGui::PopStyleColor(2);
+    if(ImGui::BeginItemTooltip())
+    {
+      const std::size_t shown = std::min<std::size_t>(n_issues, 4);
+      for(std::size_t i = 0; i < shown; ++i)
+        ImGui::Text("- %s", model.problems()[i].c_str());
+      if(n_issues > shown)
+        ImGui::TextDisabled("... and %zu more (click to focus)",
+                            n_issues - shown);
+      ImGui::EndTooltip();
+    }
+  }
+
+  // 5. Stale-results pill.
+  if(live.stale)
+  {
+    ImGui::SameLine();
+    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+    ImGui::SameLine();
+    ImGui::TextColored(c.stale_blue, "Results out of date");
+    ImGui::SetItemTooltip(
+        "Working scenario differs from the compiled run. Click Apply to "
+        "re-run.");
+  }
+
+  if(data_error_open_requested_)
+  {
+    ImGui::OpenPopup("Nuclear Data Error");
+    data_error_open_requested_ = false;
+  }
+  if(ImGui::BeginPopupModal("Nuclear Data Error", nullptr,
+                            ImGuiWindowFlags_AlwaysAutoResize))
+  {
+    ImGui::TextWrapped("%s", data_error_text_.c_str());
+    if(ImGui::Button("OK"))
+      ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
+
+  ImGui::End();
+}
+
+void Ui::handle_shortcuts(bool data_loading, EditModel &model,
+                          RunController &controller, FileModel &files,
+                          const AppSettings & /*settings*/)
+{
+  const bool suppress =
+      ImGui::GetIO().WantTextInput ||
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
+                                      ImGuiPopupFlags_AnyPopupLevel);
+  if(suppress)
+    return;
+
+  if(ImGui::Shortcut(ImGuiMod_Shortcut | ImGuiKey_N,
+                     ImGuiInputFlags_RouteGlobal))
+  {
+    queued_file_request_ = {FileCommand::create, {}};
+  }
+  else if(ImGui::Shortcut(ImGuiMod_Shortcut | ImGuiKey_O,
+                          ImGuiInputFlags_RouteGlobal))
+  {
+    trigger_open(files);
+  }
+  else if(ImGui::Shortcut(ImGuiMod_Shortcut | ImGuiMod_Shift | ImGuiKey_S,
+                          ImGuiInputFlags_RouteGlobal))
+  {
+    trigger_save_as(files, model);
+  }
+  else if(ImGui::Shortcut(ImGuiMod_Shortcut | ImGuiKey_S,
+                          ImGuiInputFlags_RouteGlobal))
+  {
+    trigger_save(files, model);
+  }
+  else if(ImGui::Shortcut(ImGuiMod_Shortcut | ImGuiKey_Q,
+                          ImGuiInputFlags_RouteGlobal))
+  {
+    trigger_quit(model);
+  }
+  else if(ImGui::Shortcut(ImGuiKey_F5, ImGuiInputFlags_RouteGlobal) ||
+          ImGui::Shortcut(ImGuiMod_Shortcut | ImGuiKey_R,
+                          ImGuiInputFlags_RouteGlobal))
+  {
+    if(!data_loading && model.runnable() &&
+       controller.refuse_footprint(model.scenario()).empty() &&
+       !controller.busy())
+    {
+      controller.start(model.scenario());
+    }
+  }
+  else if(ImGui::Shortcut(ImGuiKey_Escape, ImGuiInputFlags_RouteGlobal) ||
+          ImGui::Shortcut(ImGuiMod_Shortcut | ImGuiKey_Period,
+                          ImGuiInputFlags_RouteGlobal))
+  {
+    if(controller.busy())
+      controller.request_stop();
+  }
+}
+
+void Ui::trigger_open(const FileModel &files)
+{
+  const std::filesystem::path default_dir = files.path().empty()
+                                                ? std::filesystem::path{}
+                                                : files.path().parent_path();
+  const DialogResult res = file_dialog_.open_scenario(default_dir);
+  if(res.chosen)
+  {
+    queued_file_request_ = {FileCommand::open, res.path};
+    return;
+  }
+  if(res.unavailable)
+  {
+    fallback_mode_ = FallbackPathMode::open;
+    copy_text_to_buf(path_text(files.path()), fallback_path_buf_);
+    fallback_open_requested_ = true;
+  }
+}
+
+void Ui::trigger_save(FileModel &files, EditModel &model)
+{
+  if(files.path().empty())
+  {
+    trigger_save_as(files, model);
+    return;
+  }
+  if(!files.save(model))
+  {
+    error_notice_title_ = "Save Failed";
+    error_notice_text_ = files.message();
+    error_notice_open_requested_ = true;
+  }
+}
+
+void Ui::trigger_save_as(const FileModel &files, const EditModel &model)
+{
+  const std::filesystem::path default_dir = files.path().empty()
+                                                ? std::filesystem::path{}
+                                                : files.path().parent_path();
+  const std::string default_name =
+      files.path().empty()
+          ? (model.scenario().name.empty() ? std::string("untitled.nse")
+                                           : model.scenario().name + ".nse")
+          : path_text(files.path().filename());
+  const DialogResult res =
+      file_dialog_.save_scenario(default_dir, default_name);
+  if(res.chosen)
+  {
+    queued_file_request_ = {FileCommand::save_as, res.path};
+    return;
+  }
+  if(res.unavailable)
+  {
+    fallback_mode_ = FallbackPathMode::save_as;
+    copy_text_to_buf(path_text(files.path()), fallback_path_buf_);
+    fallback_open_requested_ = true;
+  }
+}
+
+void Ui::trigger_export_csv(const FileModel &files,
+                            const RunController &controller)
+{
+  if(!controller.can_export())
+    return;
+  const std::filesystem::path default_dir = files.path().empty()
+                                                ? std::filesystem::path{}
+                                                : files.path().parent_path();
+  const DialogResult res = file_dialog_.pick_export_folder(default_dir);
+  if(res.chosen)
+  {
+    queued_file_request_ = {FileCommand::export_csv, res.path};
+    return;
+  }
+  if(res.unavailable)
+  {
+    fallback_mode_ = FallbackPathMode::export_csv;
+    copy_text_to_buf(path_text(default_dir), fallback_path_buf_);
+    fallback_open_requested_ = true;
+  }
+}
+
+void Ui::trigger_quit(const EditModel &model)
+{
+  if(model.dirty())
+    request_close_guard();
+  else
+    close_confirmed_ = true;
 }
 
 void Ui::run_file_command(FileModel &files, EditModel &model,
                           RunController &controller)
 {
-  // TAKEN BEFORE THE PANEL DRAWS, so a button pressed in the Files panel is
-  // acted on at the START of the next frame and a menu item (drawn just above)
-  // in this one. One frame either way is invisible, and what it buys is that
-  // the command lands BEFORE the panels draw: an Open replaces the scenario,
-  // which bumps the model's generation, and every box is then re-seeded from
-  // the new file in the same frame rather than showing the old one once.
-  const FileRequest asked = files_panel_.take_request();
+  FileRequest asked = std::move(queued_file_request_);
+  queued_file_request_ = FileRequest{};
 
-  // NEW AND OPEN WITH A RUN IN FLIGHT RAISE THE SAME CONFIRM THE APPLY BUTTON
-  // DOES (G5e-D8): the run is discarded, and a result belongs to one scenario.
-  // What follows the confirm is G5-D5's sequence with its last step removed -
-  // cancel, wait, replace, and stop there, because opening a file is not
-  // asking for a run.
-  //
-  // THE WHOLE REQUEST IS HELD, NOT ONLY THE COMMAND, because a recent entry
-  // names its own file (see `FileRequest`) and a confirm answered three frames
-  // later must open THAT file - not whatever the field has been spelled with in
-  // the meantime.
-  FileRequest request = asked;
   if((asked.command == FileCommand::create ||
       asked.command == FileCommand::open) &&
      controller.busy())
   {
-    pending_file_request_ = asked;
-    request = FileRequest{};
+    pending_file_request_ = std::move(asked);
+    asked = FileRequest{};
     ImGui::OpenPopup("Discard the run?");
   }
 
-  // A CONFIRM DISMISSED WITHOUT AN ANSWER IS A NO. Escape closes an ImGui
-  // popup, and so does anything that moves the focus, so a request left
-  // standing here would be one a later frame could pick up out of nowhere.
-  // (`OpenPopup` above takes effect at once, so this cannot cancel the press
-  // that raised it.)
   if(pending_file_request_.command != FileCommand::none &&
      !ImGui::IsPopupOpen("Discard the run?"))
     pending_file_request_ = FileRequest{};
@@ -401,12 +1094,12 @@ void Ui::run_file_command(FileModel &files, EditModel &model,
                             ImGuiWindowFlags_AlwaysAutoResize))
   {
     ImGui::TextWrapped("A run is in flight. Loading another scenario stops it "
-                       "and throws away the histories run so far - a result "
+                       "and discards the histories run so far - a result "
                        "belongs to one scenario. Nothing is started in its "
                        "place.");
     if(ImGui::Button("Discard the run"))
     {
-      request = std::move(pending_file_request_);
+      asked = std::move(pending_file_request_);
       pending_file_request_ = FileRequest{};
       ImGui::CloseCurrentPopup();
     }
@@ -419,35 +1112,152 @@ void Ui::run_file_command(FileModel &files, EditModel &model,
     ImGui::EndPopup();
   }
 
-  // THE FILE THE PRESS NAMED, or the field when it named none. A press that
-  // carries a path carries the path ITSELF - never its spelling - so a recent
-  // entry opens the file it lists rather than whatever a narrow conversion and
-  // a 512-character buffer make of it. Read where it is USED and not once a
-  // frame: the ordinary frame asks for no file at all.
-  const auto target = [&] {
-    return request.path.empty() ? files_panel_.typed_path() : request.path;
-  };
-
-  switch(request.command)
+  switch(asked.command)
   {
   case FileCommand::none:
     break;
   case FileCommand::create:
     files.create(model, controller);
-    files_panel_.set_path_field({});
     break;
   case FileCommand::open:
-    if(files.open(target(), model, controller))
-      files_panel_.set_path_field(files.path());
+    if(!files.open(asked.path, model, controller))
+    {
+      error_notice_title_ = "Open Failed";
+      error_notice_text_ = files.message();
+      error_notice_open_requested_ = true;
+    }
     break;
   case FileCommand::save:
-    files.save(model);
+    if(!files.save(model))
+    {
+      error_notice_title_ = "Save Failed";
+      error_notice_text_ = files.message();
+      error_notice_open_requested_ = true;
+    }
     break;
   case FileCommand::save_as:
-    if(files.save_as(target(), model))
-      files_panel_.set_path_field(files.path());
+    if(!files.save_as(asked.path, model))
+    {
+      error_notice_title_ = "Save As Failed";
+      error_notice_text_ = files.message();
+      error_notice_open_requested_ = true;
+    }
+    break;
+  case FileCommand::export_csv: {
+    const CsvExport wrote = controller.export_results(asked.path);
+    if(!wrote.ok)
+    {
+      error_notice_title_ = "Export CSV Failed";
+      error_notice_text_ = wrote.message;
+      error_notice_open_requested_ = true;
+    }
     break;
   }
+  }
+}
+
+void Ui::draw_fallback_path_modal(const FileModel & /*files*/)
+{
+  if(fallback_open_requested_)
+  {
+    ImGui::OpenPopup("Choose Path");
+    fallback_open_requested_ = false;
+  }
+  if(!ImGui::BeginPopupModal("Choose Path", nullptr,
+                             ImGuiWindowFlags_AlwaysAutoResize))
+    return;
+
+  const char *prompt = "Enter scenario path:";
+  const char *hint = "path/to/scenario.nse";
+  const char *confirm_label = "Open";
+  if(fallback_mode_ == FallbackPathMode::save_as)
+  {
+    prompt = "Enter path to save scenario:";
+    hint = "path/to/scenario.nse";
+    confirm_label = "Save";
+  }
+  else if(fallback_mode_ == FallbackPathMode::export_csv)
+  {
+    prompt = "Enter folder path for CSV export:";
+    hint = "path/to/export_folder";
+    confirm_label = "Export";
+  }
+
+  ImGui::TextUnformatted(prompt);
+  const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
+  ImGui::SetNextItemWidth(420.0f * scale);
+  const bool enter_pressed = ImGui::InputTextWithHint(
+      "##fallback_path", hint, fallback_path_buf_.data(),
+      fallback_path_buf_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+
+  if(ImGui::Button(confirm_label) || enter_pressed)
+  {
+    const std::filesystem::path chosen =
+        path_from_text(fallback_path_buf_.data());
+    if(fallback_mode_ == FallbackPathMode::open)
+      queued_file_request_ = {FileCommand::open, chosen};
+    else if(fallback_mode_ == FallbackPathMode::save_as)
+      queued_file_request_ = {FileCommand::save_as, chosen};
+    else if(fallback_mode_ == FallbackPathMode::export_csv)
+      queued_file_request_ = {FileCommand::export_csv, chosen};
+    fallback_mode_ = FallbackPathMode::none;
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::SameLine();
+  if(ImGui::Button("Cancel"))
+  {
+    fallback_mode_ = FallbackPathMode::none;
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
+}
+
+void Ui::draw_apply_confirm(EditModel &model, RunController &controller)
+{
+  if(apply_confirm_requested_)
+  {
+    ImGui::OpenPopup("Apply?");
+    apply_confirm_requested_ = false;
+  }
+  if(!ImGui::BeginPopupModal("Apply?", nullptr,
+                             ImGuiWindowFlags_AlwaysAutoResize))
+    return;
+
+  ImGui::TextWrapped("Stop the run in flight and start again with the edited "
+                     "scenario? The histories run so far are discarded - a "
+                     "result belongs to one scenario.");
+  if(ImGui::Button("Apply"))
+  {
+    controller.request_apply(model.scenario());
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::SameLine();
+  if(ImGui::Button("Cancel"))
+    ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
+}
+
+void Ui::draw_error_notice()
+{
+  if(error_notice_open_requested_)
+  {
+    ImGui::OpenPopup("Operation Notice");
+    error_notice_open_requested_ = false;
+  }
+  if(!ImGui::BeginPopupModal("Operation Notice", nullptr,
+                             ImGuiWindowFlags_AlwaysAutoResize))
+    return;
+
+  if(!error_notice_title_.empty())
+  {
+    ImGui::TextColored(theme_colors().error_red, "%s",
+                       error_notice_title_.c_str());
+    ImGui::Separator();
+  }
+  ImGui::TextWrapped("%s", error_notice_text_.c_str());
+  if(ImGui::Button("OK"))
+    ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
 }
 
 void Ui::request_close_guard() { close_guard_open_ = true; }
@@ -456,11 +1266,8 @@ void Ui::draw_close_guard(FileModel &files, EditModel &model)
 {
   if(close_guard_open_ && !ImGui::IsPopupOpen("Unsaved changes"))
   {
-    // A FRESH GUARD SHOWS NO MESSAGE. `files.message()` is whatever the last
-    // file operation left - which may be an unrelated refusal from ten minutes
-    // ago - and a red line in a modal about closing would read as this guard's
-    // complaint.
     close_guard_save_failed_ = false;
+    copy_text_to_buf(path_text(files.path()), close_guard_path_buf_);
     ImGui::OpenPopup("Unsaved changes");
   }
   if(!ImGui::BeginPopupModal("Unsaved changes", nullptr,
@@ -468,31 +1275,41 @@ void Ui::draw_close_guard(FileModel &files, EditModel &model)
     return;
 
   if(files.path().empty())
-    ImGui::TextWrapped("This scenario has never been saved. Type a path to "
+    ImGui::TextWrapped("This scenario has never been saved. Choose a path to "
                        "save it to, or discard it.");
   else
     ImGui::TextWrapped("%s has unsaved changes.",
                        path_text(files.path()).c_str());
 
-  // SAVE AS's FIELD WHEN THERE IS NO PATH YET (G5e-D5), over the same buffer
-  // the Files panel edits - so what a user typed there is what this offers to
-  // save to.
   if(files.path().empty())
   {
-    ImGui::SetNextItemWidth(-1.0f);
+    const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
+    ImGui::SetNextItemWidth(340.0f * scale);
     ImGui::InputTextWithHint(
         "##close_guard_path", "path to save this scenario to",
-        files_panel_.path_field().data(), files_panel_.path_field().size());
+        close_guard_path_buf_.data(), close_guard_path_buf_.size());
+    if(file_dialog_.available())
+    {
+      ImGui::SameLine();
+      if(ImGui::Button("Browse..."))
+      {
+        const std::string default_name = model.scenario().name.empty()
+                                             ? std::string("untitled.nse")
+                                             : model.scenario().name + ".nse";
+        const DialogResult picked =
+            file_dialog_.save_scenario({}, default_name);
+        if(picked.chosen)
+          copy_text_to_buf(path_text(picked.path), close_guard_path_buf_);
+      }
+    }
   }
 
   if(ImGui::Button("Save"))
   {
-    // THE ORDINARY SAVE PATH, so a save that is REFUSED (G5e-D1) leaves the
-    // window up with its message rather than quietly discarding what it could
-    // not write.
-    const bool saved = files.path().empty()
-                           ? files.save_as(files_panel_.typed_path(), model)
-                           : files.save(model);
+    const bool saved =
+        files.path().empty()
+            ? files.save_as(path_from_text(close_guard_path_buf_.data()), model)
+            : files.save(model);
     close_guard_save_failed_ = !saved;
     if(saved)
     {
@@ -517,10 +1334,41 @@ void Ui::draw_close_guard(FileModel &files, EditModel &model)
 
   if(close_guard_save_failed_ && !files.message().empty())
   {
-    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s",
-                       files.message().c_str());
+    ImGui::TextColored(theme_colors().error_red, "%s", files.message().c_str());
   }
   ImGui::EndPopup();
+}
+
+void Ui::draw_stats_window(float frame_time_seconds)
+{
+  if(ImGui::Begin("Stats", &show_stats_))
+  {
+    ImGui::Text("frame time: %.2f ms (%.0f FPS)",
+                static_cast<double>(frame_time_seconds) * 1000.0,
+                frame_time_seconds > 0.0f
+                    ? 1.0 / static_cast<double>(frame_time_seconds)
+                    : 0.0);
+    if(ImPlot::BeginPlot("##frame_times", ImVec2(-1.0f, -1.0f)))
+    {
+      ImPlot::SetupAxes("frame", "ms", ImPlotAxisFlags_AutoFit,
+                        ImPlotAxisFlags_AutoFit);
+      ImPlotSpec spec;
+      spec.Offset = history_count_ == static_cast<int>(frame_times_ms_.size())
+                        ? history_offset_
+                        : 0;
+      ImPlot::PlotLine("frame time", frame_times_ms_.data(), history_count_,
+                       1.0, 0.0, spec);
+      ImPlot::EndPlot();
+    }
+  }
+  ImGui::End();
+}
+
+void Ui::focus_panel(Panel panel)
+{
+  const std::size_t idx = static_cast<std::size_t>(panel);
+  panel_open_[idx] = true;
+  ImGui::SetWindowFocus(coverage_[idx].name);
 }
 
 void Ui::end_frame()
@@ -560,10 +1408,6 @@ bool Ui::has_input_activity() const
 
 void Ui::count(Panel panel, bool body)
 {
-  // THE FIRST FRAME IS NOT COUNTED (G5f-D1): before the dock layout has placed
-  // anything, ImGui runs every window's body, so a count that included it
-  // would say "drew" about ten panels that were never selected. Both numbers
-  // skip it, so `calls` remains the number of frames `bodies` is out of.
   if(frames_drawn_ == 0)
     return;
   PanelCoverage &entry = coverage_[static_cast<std::size_t>(panel)];
@@ -574,22 +1418,9 @@ void Ui::count(Panel panel, bool body)
 
 void Ui::cycle_focus()
 {
-  // SetWindowFocus by NAME selects a docked window's TAB, which is exactly what
-  // this has to do: since G5c there are TWO tab bars - Viewport and Results
-  // share the centre node, and since G6f NINE windows share the right column's
-  // lower one (Stats, Attenuation, the four editing panels, Files, Tracks and
-  // Heatmap) - and only the selected tab of each runs its body.
-  // Focusing the one panel that has a node to itself costs nothing and keeps
-  // the walk uniform.
-  //
-  // NAMED ON EVERY FRAME OF THE DWELL, not on its first alone (G5f-D1). The
-  // first call of all, on frame 0, names a window that does not yet exist and
-  // is a no-op, so a cycle that spoke once per dwell lost the Viewport its
-  // first turn and reached it only in the SECOND cycle - which a 100-frame
-  // probe showed. Repeating the name costs nothing: focusing the tab that is
-  // already selected changes nothing.
   const int panel =
       (focus_frame_ / kFocusDwellFrames) % static_cast<int>(kPanelCount);
+  panel_open_[static_cast<std::size_t>(panel)] = true;
   ImGui::SetWindowFocus(coverage_[static_cast<std::size_t>(panel)].name);
   ++focus_frame_;
 }

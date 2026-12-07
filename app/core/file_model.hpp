@@ -216,6 +216,11 @@ public:
   // Where the recent list is kept, or empty when nothing is remembered.
   const std::filesystem::path &recent_file() const { return recent_file_; }
 
+  // Update the recent-file backing path (for example when Settings changes
+  // `recent_file_override`). Reloads from the target if it already exists,
+  // or preserves and writes the current session's list if it does not.
+  void set_recent_file(std::filesystem::path recent_file);
+
   // --- the four commands ----------------------------------------------------
   //
   // New and Open both REPLACE the scenario, so both discard the run (G5e-D8):

@@ -90,10 +90,10 @@ cmake_minimum_required(VERSION 3.24)
 # compares, and the app has no `--chunk` flag to lower it for one arm.
 #
 # FRAMES has to clear two things, and neither is "long enough for the run".
-# The panel-coverage assertion needs at least 56 frames to reach the twelfth
+# The panel-coverage assertion needs at least 41 frames to reach the ninth
 # panel from a fresh layout (README), and the Viewport has to be the selected
-# tab AFTER the callback lands - `cycle_focus()` dwells 5 frames on each of 12
-# panels, so a 400-frame pass leaves six Viewport dwells after a run that ended
+# tab AFTER the callback lands - `cycle_focus()` dwells 5 frames on each of 9
+# panels, so a 400-frame pass leaves eight Viewport dwells after a run that ended
 # inside the first cycle. If the margin ever turns out thin, the fix is FEWER
 # HISTORIES, never more frames: more frames buys more waiting, fewer histories
 # buys an earlier callback.
@@ -104,13 +104,13 @@ if(NOT DEFINED HISTORIES)
   set(HISTORIES 8)
 endif()
 
-# The smallest budget that reaches the twelfth panel from a FRESH layout, which
+# The smallest budget that reaches the ninth panel from a FRESH layout, which
 # README states and docs/edge_cases.txt derived and drove at ten panels (the
 # last panel is first named on frame `kFocusDwellFrames` x (`kPanelCount` - 1),
 # and frame 0 is not counted). It is repeated here as this refusal's threshold
 # rather than as a second definition of the cycle - `Ui`'s two constants are
 # private and main's assertion is the thing that owns them.
-set(MIN_FRAMES 56)
+set(MIN_FRAMES 41)
 
 if(RULES_ONLY)
   if(NOT DEFINED SOURCE OR NOT DEFINED OUT)
@@ -290,7 +290,7 @@ function(verify_budget derived)
   if(FRAMES LESS MIN_FRAMES)
     message(FATAL_ERROR
       "a budget of ${FRAMES} frames is below the ${MIN_FRAMES} the "
-      "panel-coverage assertion needs to reach the twelfth panel from a fresh "
+      "panel-coverage assertion needs to reach the ninth panel from a fresh "
       "layout. This arm would then fail on coverage rather than on whether a "
       "result was drawn.")
   endif()

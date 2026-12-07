@@ -31,7 +31,8 @@ public:
   // Returns whether the BODY ran (see G5-D8's coverage counter: a docked
   // window that is not the selected tab has Begin return false and never runs
   // its body).
-  bool draw(EditModel &model, RunController &controller);
+  bool draw(EditModel &model, RunController &controller,
+            bool *p_open = nullptr);
 
 private:
   // The typed text of this panel's boxes, one store per panel so that two

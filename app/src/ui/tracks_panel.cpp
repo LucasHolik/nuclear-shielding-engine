@@ -84,9 +84,12 @@ void draw_rows(const TracksView &view)
 
 } // namespace
 
-bool TracksPanel::draw(EditModel &model, RunController &controller)
+bool TracksPanel::draw(EditModel &model, RunController &controller,
+                       bool *p_open)
 {
-  if(!ImGui::Begin("Tracks"))
+  if(p_open != nullptr && !*p_open)
+    return false;
+  if(!ImGui::Begin("Tracks", p_open))
   {
     ImGui::End();
     return false;

@@ -747,3 +747,35 @@ TEST_CASE("file model: a headless run is handed no recent-file path and "
   }
   CHECK(entries == 1);
 }
+
+TEST_CASE("file model: set_recent_file switches backing path cleanly",
+          "[app][files][committed]")
+{
+  const std::filesystem::path dir = work_dir("file-model-set-recent");
+  const std::filesystem::path scenario_a = dir / "a.nse";
+  const std::filesystem::path scenario_b = dir / "b.nse";
+  const std::filesystem::path recent_one = dir / "recent_one";
+  const std::filesystem::path recent_two = dir / "recent_two";
+
+  EditModel model = cask_model();
+  RunController controller(repo_data_handle());
+  FileModel files(recent_one);
+
+  REQUIRE(files.save_as(scenario_a, model));
+  REQUIRE(files.open(scenario_a, model, controller));
+  REQUIRE(files.save_as(scenario_b, model));
+
+  // Switching to a new path that does not yet exist preserves and writes the
+  // in-memory list to the new location.
+  files.set_recent_file(recent_two);
+  CHECK(files.recent_file() == recent_two);
+  CHECK(files.recent().size() == 2);
+  CHECK(std::filesystem::exists(recent_two));
+
+  // Switching to an existing recent file reloads its stored entries.
+  write_file(recent_one, nse::app::path_text(scenario_a) + "\n");
+  files.set_recent_file(recent_one);
+  CHECK(files.recent_file() == recent_one);
+  REQUIRE(files.recent().size() == 1);
+  CHECK(files.recent()[0].filename() == "a.nse");
+}

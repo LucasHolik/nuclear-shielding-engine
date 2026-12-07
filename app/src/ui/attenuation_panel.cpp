@@ -39,9 +39,11 @@ std::string thickness_str(double cm)
 
 } // namespace
 
-bool AttenuationPanel::draw(const PresetMaterials *materials)
+bool AttenuationPanel::draw(const PresetMaterials *materials, bool *p_open)
 {
-  if(!ImGui::Begin("Attenuation"))
+  if(p_open != nullptr && !*p_open)
+    return false;
+  if(!ImGui::Begin("Attenuation", p_open))
   {
     ImGui::End();
     return false;

@@ -54,9 +54,11 @@ void material_combo(sim::ShellSpec &shell, std::size_t index)
 } // namespace
 
 bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
-                         RunController &controller)
+                         RunController &controller, bool *p_open)
 {
-  if(!ImGui::Begin("Geometry"))
+  if(p_open != nullptr && !*p_open)
+    return false;
+  if(!ImGui::Begin("Geometry", p_open))
   {
     ImGui::End();
     return false;

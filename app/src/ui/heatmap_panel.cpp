@@ -141,7 +141,8 @@ void draw_selected(const HeatmapView &view)
 
 } // namespace
 
-bool HeatmapPanel::draw(EditModel &model, RunController &controller)
+bool HeatmapPanel::draw(EditModel &model, RunController &controller,
+                        bool *p_open)
 {
   // BEFORE `Begin`, ALL OF IT (F-D5). A deselected tab must still leave a
   // picture behind it, and the budget must still be asked for.
@@ -156,7 +157,10 @@ bool HeatmapPanel::draw(EditModel &model, RunController &controller)
   view_ = heatmap_view(controller.state(), controller.invariants(),
                        controller.frame(), controller.request(), display_);
 
-  if(!ImGui::Begin("Heatmap"))
+  if(p_open != nullptr && !*p_open)
+    return false;
+
+  if(!ImGui::Begin("Heatmap", p_open))
   {
     ImGui::End();
     return false;

@@ -24,12 +24,12 @@ add_executable(nse_app
   src/ui/ui.cpp
   src/ui/attenuation_panel.cpp
   src/ui/edit_widgets.cpp
-  src/ui/files_panel.cpp
   src/ui/geometry_panel.cpp
   src/ui/heatmap_panel.cpp
   src/ui/physics_panel.cpp
   src/ui/run_panel.cpp
   src/ui/results_panel.cpp
+  src/ui/settings_modal.cpp
   src/ui/source_panel.cpp
   src/ui/spectrum_plot.cpp
   src/ui/tallies_panel.cpp
