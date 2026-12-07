@@ -16229,3 +16229,32 @@ Lucas and is deleted, on P3's model. Nothing durable went with it: the landing
 record was already in P4a AS LANDED and P4b AS LANDED; what it alone carried
 is folded into F1-F7, R1 and R2 above; the floor's history is in
 `tests/conftest.py`; the deliberate behaviours are in `docs/edge_cases.txt`.
+
+
+DATA DISTRIBUTION AND THIRD-PARTY LICENSING (2026-12-03) - CLOSED
+=================================================================
+
+Maintenance programme replacing direct Git LFS tracking of runtime nuclear-data binaries (`data/processed/*.bin`) with GitHub Release distribution and completing NIST reference permissions and third-party licensing records.
+
+- **What was built**:
+  - Recorded written NIST permission (2026-12-03, Dr Jack L. Glover, Radiation Physics Division, NIST) for non-commercial offline validation-reference use of XCOM (SRD 8) and ESTAR (SRD 124) tables in git alongside 0BSD carve-outs (`LICENSE`, `THIRD_PARTY.md`, `README.md`).
+  - Built `scripts/fetch_data.py` (Python 3 stdlib fetcher, verifier, and deterministic packager supporting `fetch`, `check`, and `package`, NSDB header and SHA-256 verification against `data/processed/*.json`, atomic extract/install, auth-stripping redirect handler, and local archive/`NSE_DATA_URL` overrides), offline tests (`tools/data_pipeline/tests/test_fetch_data.py`), and `tests/process/check_nuclear_data_guard.cmake`.
+  - Untracked `data/processed/*.bin` off Git LFS into GitHub Release tag `data-v1` asset `nse-nuclear-data-v1.tar.gz`, updated `.github/workflows/{ci,sanitisers}.yml`, local CI runners, Docker docs, and `scripts/agents/setup-cloud-env.sh`.
+- **Key decisions**: `D-002` (NIST written permission and 0BSD carve-out), `D-003` (GitHub Release binary distribution and Python stdlib fetcher).
+
+
+GUI OVERHAUL (2026-12-04, PR #227) - CLOSED (2026-12-07)
+========================================================
+
+Overhaul of the interactive GUI (`nse_app` and `nse_app_core`) plus a thin engine live-progress and cooperative fast-abort seam (`nse::sim`) to eliminate frozen-run perception, idle CPU/GPU spin, and cramped layout workflows.
+
+- **What was built (Parts 1-6 plus follow-ups)**:
+  - **Part 1 (`engine/sim`)**: `LiveProgress`, lock-free `LiveCounters` (`RunOptions::live`), and cooperative mid-chunk `RunOptions::abort` / `AsyncRun::request_abort()` (`live_progress()`, `~AsyncRun()` fast abort and join), keeping `chunk = 1024`, ascending merge order, and `V-P9d` prefix-exact cancellation intact.
+  - **Part 2 (`app/core`)**: Background `AsyncDataLoader`, `EditModel::set_data()`, `std::to_chars` shortest round-trip numeric formatting (`number_text`) with libc++ subnormal parsing handling (`E-003`), `ScenarioSection` validation routing, GUI default `RunParameters::threads = 0` (`D-004`), async `sim::compile()` in `RunController::start()`, `LiveRunView`, and `results_stale()`.
+  - **Part 3 (settings & frame pacing)**: Persisted `AppSettings` (`memory_budget_mib`, `recent_file_override`, `vsync`, `max_fps`, `idle_throttling`), environment-variable overrides, and non-spinning `resolve_frame_pacing()` (`glfwSwapInterval`, monitor refresh cap, idle `glfwWaitEventsTimeout`) closing `FW-9` and `FW-10` (`E-005`). Wired non-blocking startup data loading (`D-007`) with deterministic pre-countdown wait under `--autorun > 0`.
+  - **Part 4 (dialogs, fonts, HiDPI)**: Pinned `nativefiledialog-extended` (`cmake/nfd.cmake`, `v1.4.1`, `NFD_PORTAL=ON` on Linux via `libdbus-1-dev` + `pkg-config`) inside `if(NSE_BUILD_APP)`, guarded `nfd` in `cmake/no_gui_includes.cmake`, added `FileDialog` with UTF-8 Windows paths (`D-005`), bundled `Inter` and `JetBrains Mono` (OFL-1.1) fonts under `app/assets/fonts/`, and implemented HiDPI scaling and dark workstation styling (`D-006`).
+  - **Part 5 (chrome & 3-zone layout)**: Upgraded `kLayoutVersion = 3` (`MIN_FRAMES` `56 -> 41`, `E-006`), `LayoutPreset` (`Standard`, `Split Analysis`, `3D Focus`), persistent Top Simulation Toolbar and Bottom Status Bar, `SettingsModal`, `File -> Open/Save/Export` + `Tools` + `View` menus/shortcuts, and retired `FilesPanel`.
+  - **Part 6 (panel overhauls & polish)**: `LiveRunView` dual-bar/stepper `Run` panel, tabbed `Results` (`Overview`, `Cell Tallies`, `Spectra`), streamlined `Geometry` (`Shells` + collapsed CSG Inspector), `Source`/`Physics`/`Tallies` form alignment with inline section validation, `Heatmap` Mode-B spectrum sizing + pre-`Begin` visibility fence, `Tracks` `TrackDisplay::visible` draw-only toggle, `AttenuationCacheKey` (`E-007`), and jargon removal.
+  - **Follow-ups**: Split `scripts/build.{sh,bat}` (build-only) and `scripts/build_and_test.{sh,bat}`, and switched GUI `Stop` (`RunController::request_stop()`) to Immediate Stop via `AsyncRun::request_abort()` (`D-008`, `B-001`) while retaining already-merged chunks as `V-P9d` prefixes.
+- **Key decisions & closed items**: `D-004`, `D-005`, `D-006`, `D-007`, `D-008`; closed `FW-9`, `FW-10`, and `B-001`.
+- **Verification**: Merged in PR #227 (`a923eee`) after passing macOS (`ci-mac.sh` build-test, engine-headless, debug-build, app-smoke), Linux Docker (all 6 jobs + ASan/UBSan + TSan), and Windows CI.
