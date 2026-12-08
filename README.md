@@ -9,9 +9,9 @@ tallies, variance reduction, a headless CLI, and an interactive 3D GUI.
 
 The project builds three CMake targets:
 
-- **`nse_engine`** (`nse::engine`) — pure C++20 library with no GUI dependencies.
-- **`nse_cli`** — headless command-line runner linking the engine alone.
-- **`nse_app`** — interactive desktop GUI (GLFW, OpenGL 3.3, Dear ImGui, ImPlot).
+- **`nse_engine`** (`nse::engine`) - pure C++20 library with no GUI dependencies.
+- **`nse_cli`** - headless command-line runner linking the engine alone.
+- **`nse_app`** - interactive desktop GUI (GLFW, OpenGL 3.3, Dear ImGui, ImPlot).
 
 Every simulation is fully described by a self-contained `.nse` scenario file
 (internal units: **MeV** and **cm**), and the GUI, CLI, and test suite all share
@@ -164,7 +164,7 @@ Additional project logs live under `docs/` (`plan.md`, `completed_plan.md`,
 Project code and documentation are released under **[0BSD](LICENSE)** (public
 domain equivalent, no attribution required).
 
-0BSD covers **only** this project's own code and documentation — not the
+0BSD covers **only** this project's own code and documentation - not the
 vendored `glad` loader, bundled OFL-1.1 fonts, fetched libraries, nuclear data,
 or transcribed reference tables, each of which carries its own terms documented
 in [`THIRD_PARTY.md`](THIRD_PARTY.md). In particular, the NIST XCOM (SRD 8)

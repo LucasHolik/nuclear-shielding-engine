@@ -7,7 +7,7 @@ Nothing here is a CI job. `ci parity` reads `scripts/ci-*` and
 `scripts/sanitiser/*` only, so this directory is outside the parity check by
 construction, and a script here must never become the only place a check runs.
 
-## `setup-cloud-env.sh` — prepare a cloud container for this repo
+## `setup-cloud-env.sh` - prepare a cloud container for this repo
 
 A Claude Code on the web container starts as a stock Ubuntu 24.04 image with a
 fresh clone. Several things the CI jobs need are missing there: GLFW's build
@@ -49,7 +49,7 @@ configure step cannot find the X11/Wayland headers.
 3. **Fetches and verifies the nuclear-data binaries** (`python3 scripts/fetch_data.py`, writing `data/processed/*.bin`).
 4. **Installs the pinned Python tools**: `clang-format==22.1.8`,
    `ruff==0.16.1`, `libclang==18.1.1`, plus the `typst` package for
-   rebuilding the physics write-up (CLAUDE.md: the network policy blocks the
+   rebuilding the physics write-up ([`AGENTS.md`](../../AGENTS.md): the network policy blocks the
    Typst release binary).
 5. **Builds `.venv` for the `pipeline` job** (gitignored): Ubuntu's
    `/usr/bin/python3.12` with `pip install -e "tools/data_pipeline[test]"` -

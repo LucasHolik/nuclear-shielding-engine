@@ -2,14 +2,14 @@
 
 This document is the contract between the offline data pipeline
 (`tools/data_pipeline/`) and the C++ engine's `DataLibrary` (Phase 2+). The
-engine is written against **this document only** — it never sees the pipeline,
+engine is written against **this document only** - it never sees the pipeline,
 Python, or any evaluated nuclear-data format. Conversely, the pipeline's
 writer (`binfmt.py`) and its Python reader implement exactly what is written
 here. If the format changes, `format_version` changes and this document is
 updated first.
 
 Design intent: the payload is laid out so the engine's log-log lookup loop can
-memory-map the file and use the arrays in place — flat little-endian `float64`
+memory-map the file and use the arrays in place: flat little-endian `float64`
 arrays, 8-byte aligned, with `ln(E)` / `ln(sigma)` precomputed. No parsing, no
 transformation, no allocation at load time beyond the mmap itself.
 
@@ -70,10 +70,10 @@ Four arrays, all `float64`, all the same `count`:
 
 | `component_id` | contents                                               |
 | -------------: | ------------------------------------------------------ |
-|              1 | `E` — energy grid, **MeV**, ascending                  |
-|              2 | `sigma` — cross section, **barns/atom**                |
-|              3 | `ln(E)` — correctly rounded natural log of component 1 |
-|              4 | `ln(sigma)` — correctly rounded natural log of comp. 2 |
+|              1 | `E` - energy grid, **MeV**, ascending                  |
+|              2 | `sigma` - cross section, **barns/atom**                |
+|              3 | `ln(E)` - correctly rounded natural log of component 1 |
+|              4 | `ln(sigma)` - correctly rounded natural log of comp. 2 |
 
 Invariants (the writer enforces them; a loader may assume them):
 
@@ -81,7 +81,7 @@ Invariants (the writer enforces them; a loader may assume them):
   permitted: exactly two consecutive equal energies, carrying the value just
   below and just above an absorption edge, in that order. Three or more equal
   consecutive energies never occur.
-- Every value in every array is finite. In particular `sigma > 0` everywhere —
+- Every value in every array is finite. In particular `sigma > 0` everywhere:
   threshold processes (e.g. pair production) simply **omit** points at and
   below threshold rather than storing zeros; absence of coverage below the
   first grid point _is_ the representation of "zero here".
@@ -91,13 +91,13 @@ Invariants (the writer enforces them; a loader may assume them):
   first energy with a non-zero cross section and extends past the upper
   window edge.
 - Interpolation rule: log-log (linear in `ln E` → `ln sigma`) between grid
-  points. Lookup outside `[E[0], E[last]]` is a **hard error** — never
+  points. Lookup outside `[E[0], E[last]]` is a **hard error** - never
   extrapolate.
 - Edge-side convention: the zero-width segment of a duplicate edge pair is
-  never used for interpolation — segments on either side stop at the edge, so
+  never used for interpolation: segments on either side stop at the edge, so
   the discontinuity is never smeared. A lookup exactly **at** a duplicated
-  energy returns the **above-edge** (second) tabulated value — upper-bound
-  semantics: a photon at exactly the edge energy can ionise the shell.
+  energy returns the **above-edge** (second) tabulated value (upper-bound
+  semantics: a photon at exactly the edge energy can ionise the shell).
 - **Components 3 and 4 are the CORRECTLY ROUNDED natural logs of components
   1 and 2**: each is the double nearest the exact `ln` of the stored value
   (IEEE-754 round-to-nearest, ties to even; `ln 1` is `+0.0`). That is a
@@ -106,14 +106,14 @@ Invariants (the writer enforces them; a loader may assume them):
   these were one platform's `np.log`).
 - **They are still STORED DATA, not a derivation the reader should repeat.**
   The engine consumes them as data, binding them as spans into the mapped
-  file, verified by the payload SHA-256 — storing them is what spares the hot
+  file, verified by the payload SHA-256: storing them is what spares the hot
   path a `log` per lookup. A reader that does re-derive them has two honest
   options: compare against a CORRECTLY ROUNDED log exactly (the pipeline's
   suite does this for every stored log, through
   `tools/data_pipeline/data_pipeline/canonical.py`), or against the host's
   own `log` **within a tolerance** (4 ulp, floored at an ulp of 1.0; see
-  `docs/edge_cases.txt`), because a host `log` is not required to be
-  correctly rounded — glibc, Apple's libm and the MSVC UCRT disagree in the
+  `docs/edge_cases.md`), because a host `log` is not required to be
+  correctly rounded: glibc, Apple's libm and the MSVC UCRT disagree in the
   last place, as do x86-64 and aarch64 kernels of the same library. What is
   never valid is requiring bit-equality with a host `log`.
   Readers additionally expose an explicit below-side lookup that returns the
@@ -128,8 +128,8 @@ Form factors / scattering functions. Two `float64` arrays of equal `count`:
 
 | `component_id` | contents                                                                                                |
 | -------------: | ------------------------------------------------------------------------------------------------------- |
-|              1 | `x` — momentum transfer, **inverse ångströms** (as evaluated in ENDF MF=27), strictly increasing from 0 |
-|              2 | value — dimensionless `F(x,Z)` or `S(x,Z)`                                                              |
+|              1 | `x` - momentum transfer, **inverse ångströms** (as evaluated in ENDF MF=27), strictly increasing from 0 |
+|              2 | value - dimensionless `F(x,Z)` or `S(x,Z)`                                                              |
 
 No log arrays (the value is legitimately 0 at `x = 0`). Values are finite and
 non-negative. Interpolation: linear-linear.
@@ -140,7 +140,7 @@ Mean energy transfer as a function of incident energy. Two `float64` arrays:
 
 | `component_id` | contents                                                        |
 | -------------: | --------------------------------------------------------------- |
-|              1 | `E` — incident energy grid, MeV, same monotonicity rule as `xs` |
+|              1 | `E` - incident energy grid, MeV, same monotonicity rule as `xs` |
 |              2 | mean energy loss at `E`, MeV                                    |
 
 Interpolation: linear-linear. Same window/no-extrapolation rules as `xs`.
@@ -152,10 +152,10 @@ incident-energy grid point (EEDL bremsstrahlung photon spectra):
 
 | `component_id` | dtype | contents                                                                                                |
 | -------------: | ----- | ------------------------------------------------------------------------------------------------------- |
-|              1 | f64   | `E_inc` — incident energy grid, MeV, strictly increasing, `n` points                                    |
-|              5 | u64   | `offsets` — `n + 1` indices into components 6/7; distribution `i` occupies `[offsets[i], offsets[i+1])` |
-|              6 | f64   | `E_out` — concatenated outgoing-energy grids, MeV, strictly increasing within each distribution         |
-|              7 | f64   | `pdf` — concatenated probability densities, **per MeV**, normalised as evaluated                        |
+|              1 | f64   | `E_inc` - incident energy grid, MeV, strictly increasing, `n` points                                    |
+|              5 | u64   | `offsets` - `n + 1` indices into components 6/7; distribution `i` occupies `[offsets[i], offsets[i+1])` |
+|              6 | f64   | `E_out` - concatenated outgoing-energy grids, MeV, strictly increasing within each distribution         |
+|              7 | f64   | `pdf` - concatenated probability densities, **per MeV**, normalised as evaluated                        |
 
 Within one distribution, interpolate `pdf` linearly in `E_out` (EEDL is
 evaluated with `LEP = 2`, linear-linear). `offsets[0] = 0` and
@@ -164,9 +164,9 @@ evaluated with `LEP = 2`, linear-linear). `offsets[0] = 0` and
 ### 2.5 Stopping-power tables (kind `stopping`)
 
 Derived stopping cross sections (Phase 7 E1). Encoded exactly like `xs`
-tables — four `float64` arrays (components 1–4: `E`, value, `ln E`,
+tables (four `float64` arrays, components 1–4: `E`, value, `ln E`,
 `ln value`), same grid invariants, log-log interpolation, same
-window/no-extrapolation rules — but the value column is a **stopping cross
+window/no-extrapolation rules, but the value column is a **stopping cross
 section in MeV·barns/atom**, not an evaluated cross section:
 
 - collision: `S_col(E) = sigma_exc(E)·W_exc(E) + Σ_d sigma_ion,d(E)·(E_bind(d)
@@ -199,29 +199,29 @@ entry. Element order is significant and defined per table in section 3.
 
 Ragged family of scattering-angle distributions, one distribution per
 incident-energy grid point (Phase 7 E3; EEDL elastic angular distributions).
-**Encoded exactly like the `spectrum` kind (section 2.4)** — the same four
-component arrays with the same ragged-offset layout — but the outgoing axis is
+**Encoded exactly like the `spectrum` kind (section 2.4)** (the same four
+component arrays with the same ragged-offset layout), but the outgoing axis is
 the scattering-angle cosine `mu = cos(theta)` in `[-1, 1]`, dimensionless,
 rather than an outgoing energy in MeV:
 
 | `component_id` | dtype | contents                                                                                                |
 | -------------: | ----- | ------------------------------------------------------------------------------------------------------- |
-|              1 | f64   | `E_inc` — incident energy grid, MeV, strictly increasing, `n` points                                    |
-|              5 | u64   | `offsets` — `n + 1` indices into components 6/7; distribution `i` occupies `[offsets[i], offsets[i+1])` |
-|              6 | f64   | `mu` — concatenated `cos(theta)` grids, **dimensionless in `[-1, 1]`**, strictly increasing within each distribution |
-|              7 | f64   | `pdf` — concatenated angular densities, **per unit `mu`**, normalised so `∫ f(mu) dmu = 1` over `[-1, 1]` |
+|              1 | f64   | `E_inc` - incident energy grid, MeV, strictly increasing, `n` points                                    |
+|              5 | u64   | `offsets` - `n + 1` indices into components 6/7; distribution `i` occupies `[offsets[i], offsets[i+1])` |
+|              6 | f64   | `mu` - concatenated `cos(theta)` grids, **dimensionless in `[-1, 1]`**, strictly increasing within each distribution |
+|              7 | f64   | `pdf` - concatenated angular densities, **per unit `mu`**, normalised so `∫ f(mu) dmu = 1` over `[-1, 1]` |
 
 Within one distribution, interpolate `pdf` linearly in `mu` (EEDL evaluates
 the elastic angular law with `LEP`-style linear-linear interpolation).
 `offsets[0] = 0` and `offsets[n] = count(component 6) = count(component 7)`.
 
 Minting a distinct `angular` kind (rather than overloading `spectrum`) keeps
-the component-6/7 units honest — a reader must not be told component 6 is
+the component-6/7 units honest: a reader must not be told component 6 is
 "outgoing energy, MeV" for one `table_id` and "cos(theta), dimensionless" for
 another. This is the same same-layout/different-meaning idiom the `stopping`
 kind (2.5) applies to the `xs` layout. Adding a kind does not change the
 container (`format_version` stays 1); it shares the ragged writer/validator in
-`binfmt.py`. The raw evaluated pdf is committed as-is — no Legendre
+`binfmt.py`. The raw evaluated pdf is committed as-is; no Legendre
 coefficients or transport moments are baked in (those are derived cold at bind
 time by the engine, so no runtime-policy quantity is pinned into the
 regenerable cache).
@@ -256,7 +256,7 @@ ragged layout and extend the component-id space. The full component-id roster:
 
 One bare `float64` array under `component_id = 1`: the per-nuclide union
 energy grid, MeV, strictly increasing (the processed library's grid kept
-verbatim — eV-scale resonance structure included — converted to MeV). Every
+verbatim (eV-scale resonance structure included), converted to MeV). Every
 `xs_lin` table of the same `z` references this grid by index. Neutron grids
 are **not** window-clipped: coverage is the evaluation's own range
 (~1e-11 MeV to 20+ MeV).
@@ -267,25 +267,25 @@ A reaction cross section tabulated on its nuclide's `grid` table:
 
 | `component_id` | dtype | contents                                                             |
 | -------------: | ----- | -------------------------------------------------------------------- |
-|              2 | f64   | `sigma`, barns/atom — length `grid_len - threshold_index`            |
+|              2 | f64   | `sigma`, barns/atom - length `grid_len - threshold_index`            |
 |              8 | u64   | scalar `threshold_index`: index of the first covered grid point      |
 |              9 | f64   | scalar reaction `Q`, MeV (present on reaction channels; absent on the derived total/residual tables) |
 
 Interpolation is **linear-linear** (NJOY-processed pointwise data is
 linearised to tolerance by construction; log-log would be wrong across
-resonances). No `ln` arrays. `sigma >= 0` is permitted — resonance windows
+resonances). No `ln` arrays. `sigma >= 0` is permitted: resonance windows
 and interference dips evaluate to ~0; the `> 0` rule of the photon `xs`
 kind does **not** carry over. Below `threshold_index` the value is 0 by the
 omission convention; lookup outside the grid itself is a hard error.
 
 ### 2.10 Interpolated pair tables (kind `pair`)
 
-A general `(x, y)` lin-scale pair table with an explicit interpolation code —
+A general `(x, y)` lin-scale pair table with an explicit interpolation code:
 photon-production yields and multi-law applicability weights:
 
 | `component_id` | dtype | contents                                                        |
 | -------------: | ----- | --------------------------------------------------------------- |
-|              1 | f64   | `E` — incident energy grid, MeV, non-decreasing (duplicate pairs carry value discontinuities, the xs edge-pair convention; never three equal) |
+|              1 | f64   | `E` - incident energy grid, MeV, non-decreasing (duplicate pairs carry value discontinuities, the xs edge-pair convention; never three equal) |
 |              2 | f64   | value (photons per reaction, or probability), finite, `>= 0`    |
 |             14 | u64   | scalar ENDF interpolation code: 1 histogram, 2 lin-lin, 5 log-log |
 
@@ -310,16 +310,16 @@ Outgoing-energy distributions of continuum neutron reactions and of
 continuous photon production reuse the `spectrum` layout (2.4) with three
 additions:
 
-- component 13 — scalar frame (neutron continua may be evaluated in either
+- component 13 - scalar frame (neutron continua may be evaluated in either
   frame; photon spectra are laboratory).
-- component 14 — per-distribution ENDF interpolation code for the pdf
+- component 14 - per-distribution ENDF interpolation code for the pdf
   (histogram spectra are common in ACE-derived data and are stored
   verbatim, never resampled).
-- component 10 (photon spectra only) — per-distribution count of
+- component 10 (photon spectra only) - per-distribution count of
   **discrete-line entries**: within distribution `i`, the first
-  `n_discrete[i]` entries of components 6/7 are discrete lines — component
-  6 the line energy (MeV), component 7 the line **probability** (not a
-  density) — and the remaining entries are the continuous tabulated pdf.
+  `n_discrete[i]` entries of components 6/7 are discrete lines (component
+  6 the line energy (MeV), component 7 the line **probability**, not a
+  density), and the remaining entries are the continuous tabulated pdf.
   Mixture weights are folded into the stored values so each distribution's
   total (line probabilities + continuum integral) preserves the evaluation.
   Line-prefix entries keep their evaluated order (unsorted); the continuum
@@ -362,7 +362,7 @@ and, for discrete-photon products, the line itself. One entry per product:
 At most one continuous-spectrum product per reaction (asserted by the
 pipeline against the whole extracted subset). Photon **angular** data is not
 stored: neutron-born photons are sampled isotropically in the laboratory
-frame (documented approximation, `docs/edge_cases.txt`).
+frame (documented approximation, `docs/edge_cases.md`).
 
 ## 3. Libraries and table ids
 
@@ -371,7 +371,7 @@ identified by their EADL subshell _designator_: 1 = K, 2 = L1, 3 = L2,
 4 = L3, 5 = M1, …, 37 = Q1, 38 = Q2, 39 = Q3 (the standard EADL ordering).
 Table id `100 + d` addresses the per-subshell table for designator `d`.
 
-### 3.1 `photon.bin` — photoatomic data (EPDL2017)
+### 3.1 `photon.bin` - photoatomic data (EPDL2017)
 
 Source: EPICS2017 EPDL sublibrary, ENDF-6 translation. All elements Z = 1–100.
 
@@ -386,7 +386,7 @@ Source: EPICS2017 EPDL sublibrary, ENDF-6 translation. All elements Z = 1–100.
 |          7 | `factor` | coherent form factor F(x,Z) (MF=27, MT=502)                                                          |
 |    100 + d | `xs`     | photoelectric absorption of subshell d (MF=23, MT=533+d); present only for subshells the element has |
 
-### 3.2 `electron.bin` — electroatomic data (EEDL2017)
+### 3.2 `electron.bin` - electroatomic data (EEDL2017)
 
 Source: EPICS2017 EEDL sublibrary, ENDF-6 translation. All elements Z = 1–100.
 
@@ -416,7 +416,7 @@ Table 11 (elastic angular distributions, kind `angular`, section 2.7) was
 added by Phase 7 stage E3 for multiple scattering. **EEDL convention pinned by
 a pipeline test (corrected by the E4 data investigation):** the angular
 distribution `f(mu|E)` filed under MT=525 is the **large-angle** distribution
-— its support is cut at `mu = 0.999999` at every incident energy — so the
+(its support is cut at `mu = 0.999999` at every incident energy), so the
 magnitude it pairs with is the MT=525 **large-angle** cross section (table
 id 2), not the MT=526 total (table id 1). The two cross sections coincide
 below the per-element forward-needle crossover (~0.8 MeV for C rising to
@@ -428,10 +428,10 @@ tabulated support; the engine derives the elastic transport cross section
 interpolating the momentum-transfer moments `1 − G_l` **log-log in incident
 energy** between tabulated rows (the EEDL angular grid is sparse, with a
 0.256 → 10 MeV hole; the evaluation's declared TAB2 lin-lin interpolation is
-not transport-faithful across it — see the analytic screened-Rutherford
+not transport-faithful across it (see the analytic screened-Rutherford
 cross-check in `test_e4_consistency.py`).
 
-### 3.3 `relaxation.bin` — atomic relaxation (EADL2017)
+### 3.3 `relaxation.bin` - atomic relaxation (EADL2017)
 
 Source: EPICS2017 EADL sublibrary, ENDF-6 translation. All elements Z = 1–100.
 Relaxation data is **not** window-clipped: binding and transition energies
@@ -439,9 +439,9 @@ below 100 eV are kept verbatim; the engine applies its own cutoffs.
 
 | `table_id` | kind     | contents                                                                 |
 | ---------: | -------- | ------------------------------------------------------------------------ |
-|          1 | `vector` | subshell designators of this element, `u64`, ascending — length `n_ss`   |
-|          2 | `vector` | binding energy per subshell, `f64`, MeV — same order as table 1          |
-|          3 | `vector` | electron occupancy per subshell, `f64` — same order as table 1           |
+|          1 | `vector` | subshell designators of this element, `u64`, ascending; length `n_ss`   |
+|          2 | `vector` | binding energy per subshell, `f64`, MeV; same order as table 1          |
+|          3 | `vector` | electron occupancy per subshell, `f64`; same order as table 1           |
 |    100 + d | table    | transitions that fill a vacancy in subshell d, four equal-length arrays: |
 
 Transition table components (one row per transition):
@@ -456,7 +456,7 @@ Transition table components (one row per transition):
 Subshells with no evaluated transitions (outermost shells) have no
 `100 + d` table.
 
-### 3.4 `neutron.bin` — incident-neutron data (ENDF/B-VIII.0)
+### 3.4 `neutron.bin` - incident-neutron data (ENDF/B-VIII.0)
 
 Source: the OpenMC official pre-processed ENDF/B-VIII.0 HDF5 neutron
 library (NJOY 2016.68; resonances reconstructed, Doppler-broadened),
@@ -466,22 +466,25 @@ occurring isotopes (the exact list lives in the manifest and is asserted
 against the preset materials by a pipeline test).
 
 Incident-neutron data lives in `neutron.bin`; the thermal S(alpha,beta)
-laws live in a companion file, **`neutron_thermal.bin`** (section 3.5) —
+laws live in a companion file, **`neutron_thermal.bin`** (section 3.5):
 the same split the source libraries use (ENDF thermal sublibrary / the
-OpenMC `c_*.h5` files), and it keeps each committed file under GitHub's
-100 MB hard limit without LFS (the container has no multi-file concept to
-break; sharding is format-legal).
+OpenMC `c_*.h5` files), keeping each binary archive shard well-sized (the
+container has no multi-file concept to break; sharding is format-legal).
+Per `D-003`, `data/processed/*.bin` binaries are not committed to git or
+tracked by Git LFS; they are distributed as a GitHub Release asset
+(`data-v1`) fetched and SHA-256 verified by `scripts/fetch_data.py`
+against `data/processed/*.json`.
 
 #### Nuclide addressing and the `z = 0` directory
 
 The TOC `z` field holds a **nuclide index** (1..N in file order), not an
-atomic number — ZA values do not fit u16's 1–100 convention. A file-level
+atomic number: ZA values do not fit u16's 1–100 convention. A file-level
 directory under `z = 0` maps indices to identities:
 
 | `(z, table_id)` | kind     | contents                                                                     |
 | --------------- | -------- | ---------------------------------------------------------------------------- |
 | (0, 1)          | `vector` | u64, length N: ZA per nuclide index (ZA = 1000·Z + A)                        |
-| (0, 2)          | `vector` | f64, length N: AWR per nuclide index (target mass / neutron mass — the kinematics input; never re-derived from atomic weights) |
+| (0, 2)          | `vector` | f64, length N: AWR per nuclide index (target mass / neutron mass: the kinematics input; never re-derived from atomic weights) |
 | (0, 3)          | `vector` | f64, length N: natural abundance per nuclide index (atom fraction of its element; 0 for nuclides not naturally occurring) |
 
 #### Per-nuclide table ids
@@ -508,8 +511,8 @@ tabulated energy), `correlated` (Kalbach-Mann), or `tabulated_ae`,
 distinguished by its components (Kalbach `r` present → `correlated`;
 second-level mu offsets present → `tabulated_ae`; otherwise `spectrum`).
 An evaporation-law reaction stores kind **`pair`**-shaped data under
-`2000 + MT` — components 1 (E grid, MeV), 2 (theta(E), MeV), 14 (INT
-code), 9 (restriction energy U, MeV), 13 (frame) — the analytic law's
+`2000 + MT` (components 1 (E grid, MeV), 2 (theta(E), MeV), 14 (INT
+code), 9 (restriction energy U, MeV), 13 (frame)): the analytic law's
 parameters verbatim, sampled closed-form by the engine.
 
 Stored reactions (v1 transport set, D8):
@@ -517,26 +520,26 @@ Stored reactions (v1 transport set, D8):
 - **MT = 2** elastic: `xs_lin` + `angular` (centre-of-mass, asserted).
 - **MT = 51–90** discrete inelastic levels: `xs_lin` (Q = −E_level) +
   `angular` (centre-of-mass). The outgoing energy is two-body kinematics
-  from Q and AWR — nothing else stored (the source `LevelInelastic`
+  from Q and AWR; nothing else is stored (the source `LevelInelastic`
   parameters are asserted consistent with Q/AWR by the pipeline).
 - **MT = 91** continuum inelastic: `xs_lin` + its evaluated distribution
   shape (`correlated`, `tabulated_ae`, `spectrum` + `angular`, or
-  evaporation parameters — whatever the evaluation carries; frame stored).
+  evaporation parameters: whatever the evaluation carries; frame stored).
 - **MT = 102** radiative capture and **MT = 103–107 / 600–849**
   charged-particle absorption: `xs_lin` + Q + photon tables. Where the
   per-level partials (600–649 (n,p), 650–699 (n,d), 700–749 (n,t),
-  750–799 (n,3He), 800–849 (n,alpha)) exist they are stored — each with
-  its own Q and photon data — and the redundant family sums MT 103–107
+  750–799 (n,3He), 800–849 (n,alpha)) exist they are stored (each with
+  its own Q and photon data), and the redundant family sums MT 103–107
   are **omitted**; a family MT is stored only when the file carries no
   partials for it. Pipeline gate: where both exist in the source, the
   family sum matches the partial sum at interpolation-noise level.
 - **Table id 2, residual**: the sum of every remaining real reaction
   present (neutron-multiplying / multi-particle thresholds: 5, 11, 16,
-  17, 22–45, 108–117, ...) on the union grid — an exact identity, not a
+  17, 22–45, 108–117, ...) on the union grid: an exact identity, not a
   subtraction. Fission MTs hard-error (out of scope). The residual
   fraction per nuclide is recorded in the manifest.
 - **1001 (total)**: derived transport total = elastic + levels + continuum
-  + capture + absorption channels + residual, summed on the union grid —
+  + capture + absorption channels + residual, summed on the union grid:
   the engine's flight-step Sigma_t source, exact by construction. (The
   source library stores no MT=1; redundant sums MT 3/4 are never stored.)
 
@@ -546,7 +549,7 @@ files); a `photon_lines`/`spectrum` table under `8000/9000 + MT` never
 implies an `xs_lin` at `1000 + MT`. Reaction yields for neutron products
 of transported reactions are asserted to be exactly 1.
 
-### 3.5 `neutron_thermal.bin` — thermal S(alpha,beta) laws
+### 3.5 `neutron_thermal.bin` - thermal S(alpha,beta) laws
 
 Companion of `neutron.bin` (same source, same manifest discipline). The
 TOC `z` field is a **thermal-law index** (1..T in file order), with its
@@ -567,23 +570,23 @@ Per-law tables:
 | 1          | `grid`         | incoherent inelastic energy grid (up to the law's cutoff, ~5–10 eV)   |
 | 1001       | `xs_lin`       | incoherent inelastic cross section on grid 1 (barns per bound atom)   |
 | 2001       | `tabulated_ae` | incoherent inelastic secondary distribution (laboratory frame)        |
-| 21         | `vector`       | f64 `[sigma_b, W]`: incoherent **elastic** bound cross section (barns) and Debye-Waller integral (1/MeV) — both xs and mu closed-form; absent when the law has no elastic reaction |
+| 21         | `vector`       | f64 `[sigma_b, W]`: incoherent **elastic** bound cross section (barns) and Debye-Waller integral (1/MeV); both xs and mu closed-form; absent when the law has no elastic reaction |
 
 A thermal evaluation carrying any other representation (coherent elastic,
-discrete-form inelastic) is a pipeline hard error — extend this section
+discrete-form inelastic) is a pipeline hard error; extend this section
 first. The law's cutoff energy is `grid[last]`; its AWR matches the bound
 nuclide's. Below the cutoff the bound law **replaces** free-atom elastic
 for the designated nuclide (D7/D9).
 
 #### Neutron units and invariants
 
-- Energies MeV, cross sections barns, pdfs per MeV / per unit mu —
+- Energies MeV, cross sections barns, pdfs per MeV / per unit mu,
   converted from the source's eV **once, at extraction** (Debye-Waller W:
   1/eV → 1/MeV).
 - Union energy grids (`grid` tables) strictly increasing; no duplicate
   edge pairs. **Incident-energy grids of ragged distribution tables** are
   non-decreasing: an exactly-equal consecutive pair carries a distribution
-  discontinuity (below/above — the angular sibling of the photon xs
+  discontinuity (below/above, the angular sibling of the photon xs
   edge-pair convention); three or more equal energies never occur.
 - Frames: elastic and discrete levels are centre-of-mass (asserted);
   continuum frames stored per table (component 13); photon spectra and
@@ -615,7 +618,7 @@ material composition and `N_A / A`.
 
 ## 6. Manifests
 
-Every `<library>.bin` ships with `<library>.json` alongside — provenance
+Every `<library>.bin` ships with `<library>.json` alongside, carrying provenance
 metadata: source library name and version, source file URLs and SHA-256
 hashes, pipeline package version and git commit, generation date, transport
 window, units, element list, and the binary's `payload_sha256` (hex). The
@@ -626,8 +629,8 @@ load data.
 ## 7. Regeneration
 
 The binaries are a regenerable cache. `tools/data_pipeline/README.md`
-documents the commands (`fetch`, `build` — or `build-epics` and
-`build-neutron` separately — `emit-header`, `validate`) that rebuild and
+documents the commands (`fetch`, `build` (or `build-epics` and
+`build-neutron` separately), `emit-header`, `validate`) that rebuild and
 re-validate them from the pinned upstream sources. Rebuilding from identical
 inputs yields an identical `payload_sha256` **on any platform**: every number
 a writer stores is either parsed from the evaluated file (correctly rounded)

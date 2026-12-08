@@ -90,357 +90,196 @@ and material binding are separate responsibilities.
 | `MultipleScatteringSampler`, `sample_soft_loss` | Supply condensed-step deflection and soft-loss sampling. They are stepping mechanics rather than discrete processes. |
 | `Material` | Combines composition and microscopic data into bound macroscopic tables and collision-channel views. |
 
-`DataSet` and its libraries must outlive bound materials and samplers that
-view their storage. Binding order is photon, neutron with any declared thermal
-law, then electron. The expensive combination and reconstruction work happens
-at binding time; flight and step queries use flat tables.
-
-Photon binding supplies total and partial cross sections, including subshell
-queries. Electron binding supplies total or restricted stopping powers,
-range/inverse-range tables, hard interaction channels, optional multiple
-scattering, soft-loss variance and in-flight annihilation cross sections.
-The mixed elastic model splits the same angular law between a condensed soft
-cone and discrete hard elastic events.
-
-Neutron binding expands elements through the library's nuclide directory,
-precomputes a material union-grid total and exposes a per-nuclide channel
-roster. Declaring a thermal law changes both channel sampling and the total
-cross section below its cutoff; a missing or incompatible law is a binding
-error. This choice belongs to binding because it changes free paths as well
-as collisions.
+`DataSet` and its libraries must outlive bound materials and samplers. Binding
+runs in order: photon, neutron (with any declared thermal law), then electron,
+doing table combination and reconstruction once so flight and step queries use
+flat tables. Photon binding provides total, partial and subshell cross sections;
+electron binding provides total/restricted stopping powers, range/inverse-range
+tables, hard channels, optional multiple scattering, soft-loss variance and
+in-flight annihilation, splitting one angular law between a condensed soft cone
+and discrete hard elastic events. Neutron binding expands elements via the
+nuclide directory, builds a material union-grid total and exposes per-nuclide
+channels; a thermal law alters both channel sampling and sub-cutoff total cross
+sections, so missing or incompatible laws fail at binding.
 
 ### Physics processes: `nse/physics/`
 
-Each process implements an interaction contract; its manager owns selection
-and registration. The photon, electron and neutron families have different
-contracts and remain separate.
+Each process implements an interaction contract and its manager owns selection
+and registration; the photon, electron and neutron families stay separate:
 
-- `Process` and `ProcessManager` cover Compton, Rayleigh, photoelectric and
-  pair-production interactions, including the absorption/scatter split used
-  by implicit capture. Photon coupling controls whether charged secondaries
-  are transported; kerma remains a supported mode.
-- `ElectronProcess` and `ElectronProcessManager` cover hard ionisation,
-  bremsstrahlung, hard elastic scattering and positron in-flight annihilation.
-  Selection uses material-bound hard cross sections and particle applicability.
-- `NeutronProcess` and `NeutronProcessManager` select a joint nuclide and
-  reaction channel from the material roster, then dispatch by channel class.
-  The registered set covers elastic, inelastic, absorption, residual absorption
-  and thermal scattering. Surviving inelastic channels belong to the scatter
-  side of implicit capture.
+- `Process` / `ProcessManager`: Compton, Rayleigh, photoelectric and pair
+  production, including the implicit-capture absorption/scatter split and
+  photon coupling vs kerma mode.
+- `ElectronProcess` / `ElectronProcessManager`: hard ionisation, bremsstrahlung,
+  hard elastic scattering and positron in-flight annihilation, selected from
+  material-bound hard cross sections and particle applicability.
+- `NeutronProcess` / `NeutronProcessManager`: joint nuclide and channel
+  selection across elastic, inelastic (scatter side of implicit capture),
+  absorption, residual absorption and thermal scattering.
 
-Process sampling accounts for deposited energy, any surviving primary and
-secondaries. Neutron reactions also report released energy; free-gas thermal
-exchange uses the same ledger. Registration factories configure process sets
-without changing transport mechanics.
-
-`relaxation` samples vacancy cascades from `RelaxationData`, closing the
-energy balance by depositing the residual binding energy. `kinematics` and
-`neutron_kinematics` own data-free sampling, rotations, boosts and thermal
-target-motion mathematics.
-
-`attenuation` provides the analytic Beer-Lambert baseline. Pure attenuation
-mathematics and its material adapter are separate, with plain curve values
-available to the GUI and validation code.
+Sampling accounts for deposited energy, surviving primary and secondaries (plus
+released energy and free-gas thermal exchange for neutrons); registration
+factories configure process sets without touching transport. `relaxation`
+samples vacancy cascades from `RelaxationData` and deposits residual binding
+energy; `kinematics` and `neutron_kinematics` own data-free sampling, rotations,
+boosts and thermal target motion. `attenuation` separates pure Beer-Lambert
+mathematics from its material adapter so the GUI and validation can read plain
+curve values.
 
 ### Geometry and navigation: `nse/geometry/`
 
-`Navigator` exposes cell, material and boundary queries to transport.
-Unclaimed space is vacuum: particles can cross an interior void and re-enter
-geometry; escape occurs when no geometry remains ahead. `SlabGeometry`
-provides a simple stack along the x axis.
-
-The CSG implementation has three parts:
-
-- The builder validates box, sphere and cylinder primitives and Boolean
-  combinations, associates cells with materials and compiles the result.
-- The compiled representation holds deduplicated surfaces, per-cell postfix
-  sense expressions and axis-aligned bounds. Surface kernels use flat records
-  and plain functions for planes, spheres and infinite cylinders.
-- `CsgNavigator` queries this representation and owns boundary robustness,
-  including pseudo-crossing rejection and directional on-surface resolution.
-
-Cells must not overlap. The runtime does not use an acceleration structure.
-The engine builder supports general Boolean geometry; scenario compilation
-currently constructs nested finite cylinders about the origin.
+`Navigator` exposes cell, material and boundary queries. Unclaimed space is
+vacuum (particles cross interior voids and escape when no geometry remains
+ahead); `SlabGeometry` provides a simple x-axis stack. The CSG subsystem splits
+builder validation and material association, compiled storage (deduplicated
+surfaces, postfix sense expressions, axis-aligned bounds and flat surface
+kernels for planes, spheres and infinite cylinders), and `CsgNavigator`
+(boundary robustness, pseudo-crossing rejection and directional on-surface
+resolution). Cells must not overlap and there is no acceleration structure;
+while the builder supports general Booleans, scenario compilation currently
+constructs nested finite cylinders about the origin.
 
 ### Transport: `nse/transport/`
 
-`Particle` carries state and statistical weight; `ParticleStack` is the
-flat secondary bank shared by all species. `Source` implementations supply
-point-isotropic and pencil-beam emission. `WattSpectrumSource` decorates an
-inner source, replacing its energy while retaining position, direction and
-species sampling. Source parameter checks and bounded rejection failures
-belong to the source seam.
+`Particle` carries state and statistical weight; `ParticleStack` is the shared
+flat secondary bank. `Source` supplies point-isotropic and pencil-beam emission,
+and `WattSpectrumSource` decorates an inner source to override energy sampling;
+sources own parameter validation and bounded rejection failures.
 
-The internal `detail::FlightLoop<Physics>` template owns shared photon and
-neutron flight mechanics: free-path sampling, movement, scoring, boundary
-crossings, collision dispatch and variance reduction. Its compile-time
-policy supplies species-specific cross sections, termination and sampling.
-`TransportLoop` and `NeutronLoop` expose the two concrete implementations;
-the template stays outside the public headers.
+The internal `detail::FlightLoop<Physics>` template (kept out of public headers)
+owns shared photon and neutron flight mechanics: free-path sampling, movement,
+scoring, boundary crossings, collision dispatch and variance reduction, with
+compile-time species policies exposed via `TransportLoop` and `NeutronLoop`.
+`WeightControl` handles implicit capture, roulette and importance splitting
+(sharing crossing-ratio limits with preflight and checking crossings before
+split conversion), while `StepAudit` tracks variance-reduction weight deltas
+and neutron released energy.
 
-`WeightControl` handles implicit capture, roulette and importance splitting.
-Crossing-ratio limits are shared with scenario preflight, and actual crossings
-are checked before split-count conversion. `StepAudit` records variance
-reduction energy adjustments and neutron released energy.
+`ElectronLoop` owns condensed-history stepping over material range tables with
+hard-event free paths, optional multiple scattering (a stepping operation),
+boundary-aware sub-moves and soft-loss straggling; stopped positrons push
+annihilation photons onto the shared stack, and incompatible mixed-elastic
+configurations are refused rather than silently dropping hard scattering.
 
-`ElectronLoop` owns condensed-history stepping over material range tables,
-with hard-event free paths, optional multiple scattering, boundary-aware
-sub-moves and soft-loss straggling. Discrete events use
-`ElectronProcessManager`; multiple scattering remains a stepping operation.
-Stopped positrons emit their annihilation photons onto the shared stack.
-Incompatible mixed-elastic configurations are refused rather than losing
-their hard-scattering contribution.
-
-`TrackRecorder` is an instrument, separate from statistical tallies.
-Reserved flat arrays store vertices and track ranges, with explicit caps and
-truncation metadata. Recording follows scored moves without per-vertex virtual
-dispatch or reallocations. Ordered merging retains a deterministic prefix of
-history order. `Instrumentation` carries optional instruments beside the
-`Tallies` wiring into loops, reduction and observer callbacks.
+`TrackRecorder` is an instrument separate from statistical tallies: flat
+reserved arrays store vertices and track ranges with explicit caps and
+truncation metadata, recording scored moves without per-vertex virtual dispatch
+or reallocation and merging deterministically in history order.
+`Instrumentation` carries optional instruments alongside `Tallies`.
 
 ### Tallies: `nse/tally/`
 
-`MomentAccumulator` owns means, uncertainty and diagnostics, using Welford
-updates and Chan merging. `BinnedHistoryAccumulator` owns per-history
-buffering and commit. Buffered tallies track open histories explicitly and
-refuse invalid merges or clears.
+`MomentAccumulator` owns means, uncertainty and diagnostics (Welford updates and
+Chan merging); `BinnedHistoryAccumulator` owns per-history buffering and commit,
+tracking open histories explicitly and refusing invalid merges or clears.
+`SurfaceTally`, `TrackLengthTally` and `EnergyDepositionTally` score by weight,
+commit once per history to preserve intra-history correlations, and own their
+shape and merge logic so reduction stays agnostic to bins and normalisation.
 
-`SurfaceTally`, `TrackLengthTally` and `EnergyDepositionTally` score
-through particle weight and commit once per history, preserving correlations
-between contributions from that history. Shape and merge operations belong to
-each tally so the reduction need not know its bins, regions or normalisation.
-
-The spatial estimator separates three responsibilities:
-
-- `MeshGrid` owns Cartesian indexing, segment clipping and voxel traversal.
-- `SparseHistoryAccumulator` commits touched bins and settles omitted zero
-  samples in bulk. Reads require settled state.
-- `MeshTally` combines geometry and accumulation, with response-weighted or
-  energy-binned modes fixed at construction and a cap on accumulator storage.
-
-`MeshResponse` and flux-to-dose folding share bin-midpoint arithmetic so
-their response definitions agree. `dose` is pure post-processing;
-`dose_tables` owns named runtime coefficients. Independent reference data
-under `tests/references/` validate those coefficients.
-
-`transport::Tallies` is a non-owning wiring record with optional aggregate
-and species-specific flux and mesh slots. Each loop scores its resolved species
-slot beside the aggregate slot. Mesh scoring receives the actual straight
-segment; electron hinge sub-moves are scored separately. Tallying draws no RNG.
+Spatial mesh tallying separates `MeshGrid` (Cartesian indexing, segment clipping
+and voxel traversal), `SparseHistoryAccumulator` (bulk zero-settlement requiring
+settled state before reads), and `MeshTally` (combining geometry and fixed
+response-weighted or energy-binned accumulation under an accumulator cap).
+`MeshResponse` and flux-to-dose folding share bin-midpoint arithmetic; `dose` is
+pure post-processing over named coefficients in `dose_tables` (validated against
+`tests/references/`). `transport::Tallies` wires optional aggregate and
+species-specific flux/mesh slots scored per straight segment (electron hinge
+sub-moves separately), without drawing RNG.
 
 ### Simulation and run assembly: `nse/sim/`
 
-`Scenario` is a serialisable value, with no engine object ownership.
-`scenario_io` owns strict syntax and canonical, locale-independent writing;
-`validate()` owns semantic preflight and returns field-specific problems.
-Source assembly belongs to `scenario_compile`, tally construction and
-species-slot selection to `TallySet`, and interaction selection to process
-factories.
+`Scenario` is a serialisable value with no engine ownership. `scenario_io` owns
+strict syntax and canonical, locale-independent writing; `validate()` owns
+semantic preflight with field-specific errors. Source assembly lives in
+`scenario_compile`, tally construction and species-slot selection in `TallySet`,
+and interaction selection in process factories.
 
-`compile(Scenario, DataSet)` assembles one `RunSetup`: deduplicated bound
-materials, geometry and navigator, source, process managers, configuration,
-cell volumes, tallies and optional recorder. It also checks energy limits
-that only exist after data binding. `RunSetup` is non-copyable and
-non-movable; its internal views and references require stable lifetimes.
-The caller keeps the `DataSet` alive. `TallySet` owns tallies; `RunSetup`
-owns the recorder separately.
+`compile(Scenario, DataSet)` assembles a non-copyable, non-movable `RunSetup`
+(deduplicated bound materials, navigator, source, process managers, cell volumes,
+tallies and optional recorder) and checks post-binding energy limits. Callers
+must keep `DataSet` alive; `TallySet` owns tallies and `RunSetup` owns the
+recorder. `Simulation` routes particles to the three loops, drains the shared
+stack and checks `source + vr_delta + q_released = deposited + escaped` per
+history in Debug builds (including positron annihilation).
 
-`Simulation` drives the supplied geometry, processes and source, routing
-particles to the three concrete loops and draining secondaries through the
-shared stack. It commits histories and produces `RunResult`. Debug runs check
-`source + vr_delta + q_released = deposited + escaped` per history,
-including the positron annihilation budget.
+Histories run in fixed-size chunks pulled from a bounded `ChunkPartial` pool and
+merged in ascending chunk index under one mutex, so summation order depends on
+chunk size rather than thread count. `cancel` stops between chunk claims
+(completed prefix), whereas cooperative fast-abort (`abort`) stops within a
+history and discards incomplete partials. `ChunkPartial` clones and merges
+supplied tallies/instruments only after checking compatibility, aliasing, open
+histories and recorder state; compile-time wiring guards ensure new slot
+fields are handled in reduction. Shared chunk, worker, pool and footprint
+functions serve simulation, preflight, CLI reporting and the app's memory
+budget.
 
-Histories run in fixed-size chunks. Workers claim chunks independently and
-score into private `ChunkPartial` instances from a reusable bounded pool.
-Partials merge in ascending chunk index under one mutex. The chunk size
-determines summation order; thread count does not. Cancellation (`cancel`) is checked between chunk claims, so a cancelled result
-represents a completed prefix; cooperative fast-abort (`abort`) stops workers
-within a history and discards incomplete and unmerged partials when partial
-results are not kept.
-
-`ChunkPartial` clones and merges the supplied tally and instrument wiring,
-rather than requiring a `TallySet` owner. It checks wiring compatibility,
-aliasing, open histories and recorder state before folding, preventing partial
-updates on refusal. Compile-time wiring guards require additions to the slot
-records to be accounted for in reduction.
-
-Shared chunk, worker, pool and footprint functions provide the arithmetic
-used by simulation, scenario preflight, CLI reporting and the app's memory
-budget. Consumers do not maintain their own allocation estimates.
-
-`RunOptions`, `LiveCounters`/`LiveProgress`, `RunObserver` and `AsyncRun` form the
-live control seam. Observer callbacks run inside the merge critical section;
-tally and instrument views are valid only during the callback, while
-`LiveCounters::snapshot()` reads atomic intra-chunk progress lock-free.
-`AsyncRun` owns thread lifetime, cooperative cancellation/abort and collection,
-and aborts and joins on destruction.
-
-`report` owns text and CSV schemas, the export file roster and writer
-dispatch. CLI and GUI exports use this same definition. Writers take caller
-streams; callers own filesystem actions and failure reporting.
+`RunOptions`, `LiveCounters`/`LiveProgress`, `RunObserver` and `AsyncRun` form
+the live control seam: observer callbacks run inside the merge critical section
+(where tally/instrument views are valid), `LiveCounters::snapshot()` reads
+intra-chunk atomics lock-free, and `AsyncRun` owns thread lifetime with abort
+and join on destruction. `report` owns text/CSV schemas, the export file roster
+and stream writers shared by CLI and GUI; callers own filesystem I/O.
 
 ## Application boundaries
 
-`nse_app_core` derives presentation values and controls runs without window
-or graphics dependencies.
+`nse_app_core` derives presentation values and controls runs without window or
+graphics dependencies.
 
 | Component | Responsibility |
 | --- | --- |
-| `EditModel` and edit helpers | Own the working scenario, dirty state, replacement generation, late data attachment, section- and sub-panel-routed validation (`mesh_problems`, `tracks_problems`, `cell_tally_problems`), shell/mesh/energy-edge authoring helpers, and generation-scoped numeric/string box buffers (`NumberBoxes`, `StringBox`) with shortest round-trip input rules. |
-| `FileModel` | Loads scenarios, verifies canonical round trips before saving, and manages recent paths (including clearing and live recent-file path switching). |
-| `preset_materials` and `AsyncDataLoader` | Adapt the shared data set and preset catalogue for startup and analytic plots, loading `DataSet` asynchronously off the UI thread. |
+| `EditModel` and edit helpers | Own the working scenario, dirty state, replacement generation, late data attachment, section/panel-routed validation, authoring helpers and generation-scoped input buffers. |
+| `FileModel` | Loads scenarios, verifies canonical round trips before saving and manages recent paths. |
+| `preset_materials`, `AsyncDataLoader` | Adapt the shared data set and preset catalogue for startup and analytic plots, binding `DataSet` off the UI thread. |
 | `budget` | Applies the app's memory policy to shared engine footprint calculations. |
-| `RunController` | Owns one compiled run (compiled asynchronously on a background worker), asynchronous lifetime, start/stop/apply/discard transitions, live intra-chunk progress, physics-relevant staleness checks (ignoring `scenario.name`), adaptive primary Run/Re-run/Restart control classification (`resolve_primary_run_control`), the standing display request, the collected-run view refresh and the UI exception boundary. |
-| `run_snapshot` and `SnapshotPublisher` | Copy run invariants and observer-visible results into buffers whose ownership is exchanged between worker and UI, bounded by a display budget and carrying one exactly copied mesh voxel; the UI's request crosses as one guarded value. |
-| `run_scene` | Copies spatial metadata and compiled-cell descriptions, validates preview graphics values, builds the per-run framing union and selects the active geometry. |
-| `camera` | Owns camera pose, view presets (`CameraPreset`: Iso, XY, XZ, YZ), finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
-| `viewport_guides` | Builds opt-in normalised 3D line-segment guides (selected voxel highlight, source crosshair and pencil-beam arrow, mesh bounds wireframe, and XYZ axes triad) in GUI-free core coordinates, dropping unrepresentable parts cleanly. |
-| `viewport_input` | Resolves scene identity, reset, view-preset persistence and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
-| `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, carries `TrackDisplay::visible` as a draw-only toggle, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
-| `mesh_plane` | Owns every statement about where a mesh voxel is: the plane-to-grid mapping and its in-plane extents, which world axis a row, a column and the slice normal run along, the plane's world rectangle and voxel spans, the cell grid a sampled picture is drawn as, and the ray that names an original voxel. |
-| `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker; derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic; and builds the drawn slice's two flat vertex streams with their separate upload keys, its display cost, the draw-time visibility fence, the picture a click was aimed at and the rule saying whether a click on it may be recorded as a selection at all. |
-| `layout` | Holds the dock layout's version (`kLayoutVersion = 3`), layout presets (`Standard`, `Split Analysis`, `3D Focus`) and ini keys (`layout_preset_key`, `parse_layout_preset`), the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so panel changes are reachable by users with a saved layout and a later build's layout survives an older one being run. |
-| `results_view` and `results_export` | Provide measured results, live in-flight zero-merged status and stale-scenario flags as plain values, and export the engine's CSV set after safe collection. |
-| `live_run_view` | Defines `RunRates` and `LiveRunView` shared between `RunController` and `results_view` without coupling render/view headers to controller lifetime. |
-| `attenuation_cache` | Defines `AttenuationCacheKey` (`material_index`, `energy_MeV`, `max_thickness_cm`, `show_coherent`, `data_ready`) so analytic attenuation curves recompute only when inputs or data readiness change. |
-| `settings` | Persists key/value application settings (`memory_budget_mib`, `recent_file_override`, `vsync`, `max_fps`, `idle_throttling`), applies environment-variable overrides and resolves frame-pacing decisions (`vsync`, event wait, or monitor-rate sleep). |
-| `run_state` | Holds the run-state enum and its name, so view models need no controller header. |
-| `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
+| `RunController` | Owns off-thread compilation and run lifetime, start/stop/apply/discard transitions, live progress, physics staleness checks, primary run-control classification, standing display request, collected-run refreshes and the UI exception boundary. |
+| `run_snapshot`, `SnapshotPublisher` | Exchange bounded observer-visible result buffers and one exactly copied selected voxel between worker and UI under separate buffer and request locks. |
+| `run_scene` | Copies spatial invariants (`RunInvariants` / `RunScene`), validates preview graphics, builds framing bounds and selects active geometry. |
+| `camera` | Owns camera pose, view presets, finite framing/clipping, render-coordinate mapping, projection and pick rays. |
+| `viewport_guides` | Builds opt-in normalised 3D line-segment guides (selected voxel, source, mesh bounds, axes triad) in core coordinates. |
+| `viewport_input` | Resolves scene identity, view resets, preset persistence, gesture ownership and target-size/upload keys. |
+| `track_view` | Builds flat track segment buffers, owns the species colour table and intensity rule, keys uploads by retained payload identity and derives Tracks panel state. |
+| `mesh_plane` | Owns plane-to-grid mapping, in-plane extents, world slice rectangles, sampled cell grids and voxel pick rays. |
+| `heatmap_view` | Owns the colour table, scale rule, legend ticks, sampled counts, selected-voxel diagnostics, the two separate slice vertex streams (geometry and scalars) with independent upload keys, and selection-recording eligibility. |
+| `layout` | Owns dock-layout versioning, layout presets, ini keys and default-layout rebuild rules. |
+| `results_view`, `results_export`, `live_run_view` | Expose measured results, live run rates/status and staleness flags as plain values, and dispatch engine CSV exports after collection. |
+| `attenuation_cache` | Keys analytic attenuation curves so they recompute only on input or data-readiness changes. |
+| `settings` | Persists user preferences, applies environment overrides and resolves frame pacing (`vsync`, event wait, or monitor-rate sleep). |
+| `run_state`, `frame_stats` | Hold the run-state enum/name and main-loop frame-duration diagnostics. |
 
-The controller takes a copy of the working scenario at start and compiles it
-off the UI thread. Edits cannot mutate a compiled run. Stop, Apply, and Discard
-during transport all request cooperative fast abort (keeping already-merged
-chunks on Stop as a prefix-exact result, and discarding partial runs on Apply
-and Discard), or cancel an in-flight compilation cleanly.
-New and successful Open hide the discarded run while collection completes.
-Failed Open preserves the existing model and run. Export is
-refused while a run is in flight or has no successful collected result.
+`RunController` snapshots and compiles the working scenario off the UI thread,
+so edits never mutate a running simulation. `Stop`, `Apply` and `Discard`
+trigger cooperative mid-history abort (`AsyncRun::request_abort()`): `Stop`
+retains already-merged chunks as a bit-exact prefix (`D-008`), whereas `Apply`
+and `Discard` drop partial results; export requires a safe collected result.
 
-`RunInvariants` owns the copied `RunScene`, including cells, bound material
-names, volumes, bounds, mesh dimensions and expanded postfix descriptions.
+`SnapshotPublisher` fills display buffers inside observer callbacks outside its
+buffer-exchange lock so the UI never walks live tallies or recorder arrays. A
+mesh plane is copied up to a display voxel budget (alongside one exact selected
+voxel and its spectrum), while post-collection display changes re-query master
+tallies without altering retained progress or full-resolution CSV export.
+`track_view` builds immutable line-pair segments keyed by retained payload
+identity (refusing unrepresentable vertices cleanly), with fade, intensity and
+visibility handled as uniforms and draw toggles. `mesh_plane` (voxel location)
+and `heatmap_view` (colour/scale mapping) share no state: the slice is drawn as
+two separate vertex streams (cell geometry vs scalar values) sharing one colour
+table with the legend, so live runs re-upload scalars alone and camera gestures
+re-upload neither.
 
-The heatmap seam is split in two deliberately. `mesh_plane` answers where a
-voxel is and `heatmap_view` answers what colour it is; the first fails by
-misplacing a voxel and the second by misreading a value, and they share no
-state. Both read the copied invariants and a published frame, never a tally.
-The colour table, the scale rule and the legend's ticks are one definition
-serving the legend and the shader alike: the shader looks a position up and
-derives nothing, so a scale change rebuilds only the scalar stream and a camera
-gesture rebuilds nothing. A picked voxel is resolved through the grid's own
-arithmetic rather than through the drawn picture, so a sampled display cannot
-turn a selection into its nearest shown neighbour. The derived view names the
-plane its numbers are of, which is the published frame's and not the standing
-request's, and carries the plane still on its way beside it.
-
-The drawn slice is vertex data, not a texture: a display budget can legitimately
-return one row of tens of thousands of columns, which no guaranteed texture
-dimension covers, while a vertex array is bounded only by the size conversions
-the renderer already states. Its two streams are separate because they move for
-different reasons — cell corners with the plane, the cell grid and the render
-mapping, scalars with the values and the scale — so a live run re-uploads values
-alone and a camera gesture, an opacity change or a progress-only callback
-re-upload neither. Visibility and opacity are uniforms and a draw decision, and
-a suppressed picture builds an empty buffer rather than none, which is what
-clears a finished run's slice when the scenario is replaced.
-The controller assigns a local generation shared with result snapshots.
-Compiled geometry is selected by default, and `SceneView::set_track_visible`
-toggles recorded tracks as a draw-only decision without rebuilding GPU buffers. An explicit working preview uses
-independent shell values, needs no nuclear data and suppresses result overlays.
-Invalid graphics values clear the wireframe and carry a display message.
-
-The publisher fills snapshot data inside observer callbacks, outside its
-short buffer-exchange lock. The UI owns its current buffer; it never walks
-live engine tallies or recorder arrays. Track copies are retained once the
-recorded set freezes, with refreshes for changed display requests or
-cancellation.
-
-The UI's display request crosses as one value under its own short lock, never
-the buffer-exchange one, so no callback can read a plane, a budget and a voxel
-that were never asked for together. A mesh plane is copied at most to the
-requested voxel budget, by indices chosen before any value is read, and carries
-the original in-plane indices and the full extents beside what it shows; one
-named voxel is copied exactly, with its centre and, in energy-binned mode, its
-per-bin spectrum. Once a run is collected the controller re-fills the same frame
-from the master tallies for a changed request, under the precondition the CSV
-export already uses, and re-uses the retained progress so the run's own numbers
-do not move. Full-resolution CSV export stays on the engine's writers and never
-sees the display budget.
-
-Recorded tracks reach the picture as a flat line-pair buffer built from one
-immutable payload: a segment is two consecutive vertices of a single track, both
-of its ends carry the segment's own end-vertex energy and species colour, and no
-segment spans two tracks. An unrepresentable vertex clears the whole buffer with
-a message rather than drawing a representable subset. The camera's framing bounds
-are a per-run constant built with the run's other spatial invariants, so an
-arriving, growing or re-copied payload never refits the view. Track uploads are
-keyed by the retained payload handle, the run identity and the render mapping;
-fade and intensity are shader uniforms over attributes already in the buffer, so
-neither they nor a camera gesture rebuilds it.
-
-`app/src/main.cpp` coordinates these seams. `platform/` owns the window,
-GL context, swap interval, monitor refresh query, event-wait timeout and
-native OS file/folder dialogs (`FileDialog` via `nativefiledialog-extended`,
-degrading to `unavailable` when no desktop portal is active),
-`ui/` owns theme styling, HiDPI font loading (bundled `Inter` and
-`JetBrains Mono` under `app/assets/fonts/`), formatting and input routing, and
-`render/` owns GL resources and draws supplied flat data. In interactive runs, `Window`
-opens immediately while `AsyncDataLoader` binds nuclear data on a worker
-thread; `--autorun` waits deterministically before starting its frame
-countdown, and scripted `--frames` passes disable user config I/O and
-frame-pacing sleeps. `SceneView` renders the selected
-cylinder buffer, the track segment buffer, optional 3D `ViewportGuides` (uploaded
-via opt-in `set_guides` and omitted from `drawn_track_vertices()` /
-`drawn_heatmap_vertices()` and `--camera-smoke`), and the heatmap slice into one
-framebuffer using a completed `CameraFrame`; it normalises tessellation in
-double before checked float uploads. The slice is the one transparent surface
-and is drawn last with depth writes off, which makes the pass order-independent
-because its cells are coplanar; a second transparent surface would need sorting
-and this rule rewriting rather than extending. Every piece of state the passes
-touch — framebuffer, viewport, program, vertex array, the three enables, the
-depth write mask, the blend function and the active texture unit's binding — is
-saved and restored before ImGui draws. Camera gestures change uniforms only. The
-three buffers carry separate messages, so a refused overlay never blanks the
-shields and a refused shield is never reported as an overlay failure. The only
-texture the slice pass uses is the app core's colour table, uploaded once and
-sampled by the same nearest-entry rule the legend reads it with.
-`ViewportPanel` translates one ImGui image item's input into plain requests,
-including the pointer's absolute position. `ViewportState` reports a completed
-click — a left press that ended on the image without moving the camera or
-zooming — which main answers against the previous frame's resolved viewport,
-because UI construction precedes camera resolution and that is the pose the
-click was aimed at. Main keeps the last frame's drawn heatmap beside that pose
-and for the same reason, since a callback swapped in at the start of a frame can
-replace the plane before the click made against the previous frame's picture is
-answered. The picked voxel reaches the controller through its named selection
-call, and only when the app core says the click can be recorded where it was
-aimed: the pick is answered against the plane that was on screen and recorded
-against the plane the request names, so those two must index the same grid axes,
-and there must have been a drawn picture to aim at.
-UI construction precedes scene selection and FBO rendering,
-so file commands and edits affect the picture in the same frame. The texture
-name remains stable while its storage resizes. Compiled inspection and editable
-shell controls remain separate. Under `D-009`, `Tallies` focuses on per-cell
-tallies, `Tracks` owns both track-recording configuration and track viewing, and
-`Heatmap` owns both mesh tally setup and the slice, sampled counts and selected
-voxel it draws. File and close guards run independently of docked panel visibility, using native
-`FileDialog` pickers with a compact fallback text-path modal when no desktop
-portal is active. The persistent Top Simulation Toolbar and Bottom Status Bar
-reserve viewport side-bars outside the three-zone DockSpace (Scenario Builder,
-Workspace, Run & Overlays across 9 primary docked panels), while `SettingsModal`,
-`Attenuation Calculator` and `Performance Stats` open on demand; the default dock layout
-is rebuilt when the app core's layout rule says a saved layout predates this
-build's panel set or the user asked for a reset or preset change, persisting
-`Preset=` beside `Version=3` in `[NseLayout][Data]`. Under `D-010`/`D-011`,
-`Run` + `Apply` collapse into one adaptive primary button beside `Stop`
-(`Cmd+.` / `Ctrl+.`), `Esc` reverts active input boxes, closes popups, or clears
-voxel selection, `Run`/`Save` block whenever any input box holds unparsed text,
-and `Results` displays 1-based cell indices (`1..N`) while CSV exports stay
-0-based. Selecting a heatmap voxel in the 3D viewport focuses the `Heatmap` tab.
-`HeatmapPanel` derives `heatmap_view` and requests the display budget before
-checking `Begin()`, so the 3D dose slice stays live even when the tab or panel
-is hidden.
+`app/src/main.cpp` coordinates `app/src/platform/` (window, OpenGL 3.3 context,
+swap pacing and native `FileDialog` via `nativefiledialog-extended` with an
+ImGui text-path modal fallback, `D-005`), `app/src/ui/` (docking workspace,
+bundled OFL typography and HiDPI scaling per `D-006`, input routing and panels)
+and `app/src/render/` (`SceneView`, shaders). Interactively, `Window` opens
+immediately while `AsyncDataLoader` binds data off-thread (`--autorun` waits
+deterministically before starting its frame countdown, `D-007`). `SceneView`
+renders geometry, tracks, opt-in `ViewportGuides` (`D-012`) and the transparent
+heatmap slice last (depth writes off), saving and restoring modified GL state
+before ImGui draws. UI construction precedes scene selection and rendering, while
+viewport clicks resolve against the previous frame's camera pose and drawn
+slice and record only when the active plane matches. Panel ownership (`Tallies`,
+`Tracks`, `Heatmap`), adaptive primary run control, layout persistence, 1-based
+UI cell numbering and shortcut bindings follow [docs/decisions.md](docs/decisions.md)
+(`D-009` to `D-011`) and [docs/edge_cases.md](docs/edge_cases.md).
 
 ## Build and target topology
 
@@ -450,77 +289,35 @@ is hidden.
 | `nse_cli` | Always | `nse::engine` and `nse_cli_io`. |
 | `nse_cli_io` | Always | Standard-library stream I/O; exposes output-failure policy for tests. |
 | `nse_app_core` | App or tests enabled | `nse::engine`, with no GUI dependencies. |
-| `nse_app` | `NSE_BUILD_APP=ON` | Engine, app core, glad, GLFW, Dear ImGui, ImPlot and `nse::nfd`. |
+| `nse_app` | `NSE_BUILD_APP=ON` | Engine, app core, `nse_glad`, GLFW, Dear ImGui, ImPlot and `nse::nfd`. |
 | `nse_tests` | `NSE_BUILD_TESTS=ON` | Engine, app core, CLI I/O support, Catch2 and threading support. |
-| `nse_viewport_checks` | App and tests enabled | App core and the existing ImGui target; headless panel adapter checks, with no window or GL initialisation. |
+| `nse_viewport_checks` | App and tests enabled | App core and ImGui; headless panel adapter checks with no window or GL init. |
 
-GUI dependencies are declared only inside the app build branch. An app-off
-build with tests still exercises the app core; a build with both app and tests
-disabled compiles only the engine and CLI components. `nse_glad` is the
-app's vendored GL-loader support target; `nse_warnings` supplies build policy.
-
-The configure-time scan in `cmake/no_gui_includes.cmake` checks the app core
-for GUI headers even when a developer has the GUI dependencies available.
-Dependency versions are pinned through the modules under `cmake/`.
+GUI dependencies live solely inside the `NSE_BUILD_APP=ON` branch; `nse_warnings`
+applies common compiler flags and `cmake/no_gui_includes.cmake` verifies at
+configure time that `nse_app_core` includes no GUI headers. External dependencies
+are pinned in `cmake/`.
 
 ## Validation and tooling boundaries
 
-Unit tests run offline and headlessly. `tests/engine/`, `tests/app/` and
-`tests/cli/` cover their respective library seams. `tests/process/`
-checks executable behaviour and repository guards through CTest.
-The separate viewport adapter executable drives the production ImGui panel
-with queued input and inspects draw commands. Its three CTest process cases
-cover persistent focus, deferred clipping and telling a click from the end of a
-drag, without adding GUI dependencies to the app-OFF build or the unconditional
-core test binary.
-`tests/references/` holds independent validation inputs;
-`tests/standalone/` contains explicit, longer acceptance runs.
+Unit and integration suites (`tests/engine/`, `tests/app/`, `tests/cli/`) run
+offline and headlessly. `tests/process/` runs executable, inventory and guard
+checks via CTest, including `nse_viewport_checks` for headless ImGui panel input
+behaviour. Independent reference tables live in `tests/references/`, and longer
+acceptance drivers live in `tests/standalone/`.
 
-The suite checks its registration inventory and threaded-test population.
-The shared cross-thread CSV check compares deterministic result files while
-excluding elapsed-time metadata. Windowed app-smoke checks cover the GUI
-process, panel execution and GL errors. The bounded camera fixture additionally
-drives the production viewport request, camera and render path, checks projected
-pixel regions and measured picture movement, and verifies upload reuse. It also
-carries a synthetic track payload of known geometry through the same production
-path, checking the drawn polyline's projected pixel regions by the track's own
-colour and that the buffer is uploaded when the payload arrives and when it is
-dropped, but not for a camera gesture in between. It then does the same for the
-heatmap on all three slice axes, comparing each drawn cell's pixels with the
-colour the app core computed for that cell, so a transposed plane, a mirrored
-image and a shader that derives colour differently from the legend are one
-assertion; the two stream upload counts are checked across a camera gesture and
-a dropped picture in the same way.
+Windowed app-smoke tests and `CameraSmoke` (`app/src/render/camera_smoke.cpp`)
+exercise the production viewport, camera, projection, upload reuse and
+`--autorun --require-drawn` overlay submission checks; cross-thread CSV
+determinism and smoke-fixture rules are documented in
+[docs/edge_cases.md](docs/edge_cases.md).
 
-A further shared app-smoke arm covers the other subject: a real run's own
-result reaching the renderer. It derives a track-recording scenario from the
-committed one, asserts that derivation is the committed scenario with a single
-switch changed, and runs a short scripted pass that requires both overlays to
-have been drawn. The requirement is declared by the caller and asserted by the
-application binary, which reports the vertices submitted by each render pass.
-The renderer owns those counts, including zero for hidden or refused draws;
-the camera instrument checks those cases and recovery. The fixture helper
-walks physical lines without interpreting labels as CMake lists, and its own
-rules are driven to failure by a suite case.
-
-Local runners and hosted workflows define matching jobs within two declared
-CI groups: the main checks and the on-demand sanitisers. CI parity checks job
-and operating-system coverage, declared gaps and required compiler selection.
-Sanitiser flags have one definition in the root CMake file; ASan/UBSan and
-TSan use separate builds.
-
-`scripts/lint/` owns static checks outside the engine build.
-The thread-safety checker separates toolchain discovery, rule parsing,
-declaration classification, source traversal and reporting. It examines the
-host's clang AST against declared rules, including explanations for skipped
-preprocessor regions. `check_thread_safety_all.py` is the shared entry point
-for classifier tests, the engine scan and checker self-tests. The mutation
-driver is a separate tool for checking the checker's guards.
-
-`scripts/agents/` holds scripts for coding agents in cloud containers, not
-people's machines or CI: `setup-cloud-env.sh`, run by hand once per container,
-installs the Linux runner's prerequisites. It is outside the CI parity check
-and must never be the only place a check runs.
+Local scripts and hosted workflows share job definitions across `main` and
+`sanitisers` legs, enforced by `tests/process/check_ci_parity.cmake` (with
+sanitiser flags centralised in root `CMakeLists.txt`). `scripts/lint/` owns
+static checks outside the build, with `check_thread_safety_all.py` and
+`thread_safety_rules.txt` guarding engine thread safety. `scripts/agents/setup-cloud-env.sh`
+provisions cloud agent containers manually and never substitutes for CI checks.
 
 ## Data and execution flow
 

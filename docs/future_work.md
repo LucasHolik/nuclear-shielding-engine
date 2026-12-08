@@ -7,14 +7,14 @@ under time pressure. This is the register for work we have decided to do LATER
 and know we still owe.
 
 Distinct from its neighbours, on purpose:
-  * rough_plan.txt      - the plan: locked decisions and the milestone ladder.
-  * plan.txt            - shared current-phase decisions, gates and active work.
-  * plan_finished.txt   - completed current-phase work and its review record.
-  * docs/edge_cases.txt - behaviours that ARE correct and are staying, with the
-                          reason and where they are pinned. Bugs get fixed, not
-                          listed there.
-  * this file           - things that are genuinely not right yet, with what it
-                          would take to make them right.
+  * docs/rough_plan.md     - the plan: locked decisions and the milestone ladder.
+  * docs/plan.md           - shared current-phase decisions, gates and active work.
+  * docs/completed_plan.md - completed phase records and review history.
+  * docs/edge_cases.md     - behaviours that ARE correct and are staying, with the
+                             reason and where they are pinned. Bugs get fixed, not
+                             listed there.
+  * this file              - things that are genuinely not right yet, with what it
+                             would take to make them right.
 
 There was a fourth, up_next.txt, holding the SCHEDULED between-stages queue;
 entries moved from here to there when they got a slot. It was retired once its
@@ -50,351 +50,49 @@ WHAT HAS LEFT, so a reference to an old number still resolves:
 -------------------------------------------------------------------------------
 FW-1  THE OFFLINE DATA PIPELINE DOES NOT RUN EVERYWHERE, AND CI NEVER RUNS IT
 -------------------------------------------------------------------------------
-Status:   open ONLY for the openmc 0.16.0 reader move (below, "THE REMAINING
-          UPSTREAM DISTANCE") - whether that residue keeps this entry open or
-          moves to an FW entry of its own is Lucas's call. Part A CLOSED BY
-          CHANGE 2026-09-24 by Phase 10 P4: stage P4a moved openmc to v0.15.3
-          (pure Python - no compiler on Linux, macOS or Windows x86-64), stage
-          P4b moved numpy to 2.5.3 and pandas to 3.0.6, which have win_arm64
-          wheels. The first "done" clause is therefore met by construction on
-          every named platform - but EVIDENCED so far only on Linux x86-64 (a
-          session's install, suite and byte-for-byte rebuild) and by wheel
-          availability measured for all five platforms; the real installs on
-          Windows x86-64, macOS and Windows on ARM, and the hosted five-label
-          dispatch, are Lucas's (plan.txt V-P10d(d)-(f), (h), (i)). Part B
-          CLOSED 2026-09-24 - on Linux by Phase 10 P2 (2026-09-22), on macOS
-          and Windows x86-64 by Phase 10 P3, whose first runs on those two
-          OSes are Lucas's to record (plan.txt V-P10c(d), (e)); the hosted
-          Windows-arm64 arm CLOSED BY CHANGE at P4b (`windows-11-arm` is in the
-          job's matrix; its first run is V-P10d(i)). The third "done" clause (a rebuild anywhere
-          reproduces the committed bytes) is met BY CONSTRUCTION for photon,
-          electron and relaxation since 2026-09-23 (Phase 10 P5); reproduced on
-          Linux x86-64 and macOS arm64 (P5 follow-up review, plan.txt).
+Status:   open ONLY for the `openmc 0.16.0` reader move (`P4-O7` in
+          `docs/plan.md`: whether that residue keeps `FW-1` open or moves to
+          an entry of its own is Lucas's call). Parts A and B were closed by
+          Phase 10 `P1`-`P5` (2026-09-22 to 2026-09-26; see `docs/completed_plan.md`),
+          with hosted CI dispatch and `P3-D8` tracked in `docs/plan.md`.
 Owner:    unassigned
 Raised:   2026-07-26 (Phase 9 G1 review)
-See also: tools/data_pipeline/README.md "Platform support", rough_plan.txt
-          "PORTABILITY GOAL (backlog)"
+See also: tools/data_pipeline/README.md "Platform support", docs/rough_plan.md
 
-THE GOAL
---------
-The whole stack should build and run natively on every platform we care about -
-Linux, macOS (incl. Apple Silicon), and Windows including ARM Windows - and that
-means the data pipeline too, not just the C++.
+WHAT PHASE 10 CLOSED (summary; full record in `docs/completed_plan.md`):
 
-The C++ half already clears this bar: engine, GUI, CLI and tests build and pass
-on Linux, macOS and Windows, and CI covers all three. The gap is entirely in
-tools/data_pipeline.
+  * Part A (cross-platform install): Originally blocked on `openmc 0.13.3`
+    compiling Cython `reconstruct.c` under MSVC (C99 `_Complex` vs `_Dcomplex`)
+    and missing `win_arm64` wheels for `numpy 1.26.4` / `pandas 2.2.3`.
+    Phase 10 `P4a` moved `openmc` to `v0.15.3` (pure Python, no Cython
+    extensions; `endf==0.1.12` handles ENDF parsing with wheels on all
+    targets), and `P4b` moved `numpy` to `2.5.3` and `pandas` to `3.0.6`
+    (`cp312` `win_arm64` wheels). Compiler-free installs are pinned by
+    `tests/test_openmc_install.py` and `--only-binary=:all:` in CI.
+  * Part B (CI verification): `P1` replaced host `np.log` bit-equality against
+    stored binary logs with canonical IEEE-754 checks (`canonical.py`) /
+    tolerance bounds (`docs/edge_cases.md`), `P2` added the `pipeline` CI job
+    on Linux (`ubuntu-latest`, `ubuntu-24.04-arm`, and local/Docker runners),
+    `P3` added macOS and Windows x86-64 via `tools/data_pipeline/tests/run_suite.py`
+    (also fixing cp1252 text-encoding defects), and `P4b` added `windows-11-arm`.
+  * Cross-platform byte reproducibility: `P5` (2026-09-23) regenerated
+    `photon.bin` and `electron.bin` using standard IEEE-754 arithmetic
+    (`canonical.py`). Full `python -m data_pipeline all` rebuilds subsequently
+    reproduced all five binary payloads bit-for-bit across Linux x86-64,
+    macOS arm64, Windows x86-64, and Windows ARM64 (also verifying host `strtod`
+    via `tests/test_endf_float_parse.py`). Runtime binaries have since moved off
+    Git LFS to GitHub Release `data-v1` fetched by `scripts/fetch_data.py` (`D-003`).
 
-
-THE PROBLEM, IN TWO PARTS
--------------------------
-Part A - IT DOES NOT INSTALL ON WINDOWS.
-
-  tools/data_pipeline installs cleanly on Linux and macOS (including osx-arm64).
-  It does NOT install on native Windows. ARM Windows is the worst case - e.g. a
-  Windows VM on an Apple-Silicon Mac, which is a realistic developer setup for
-  this project, not a hypothetical.
-
-  [P4a, 2026-09-24: THE PARAGRAPHS BELOW ARE THE ENTRY AS RAISED, and two of
-  them were wrong by the time anyone acted on them - corrected in "WHAT P4a
-  CHANGED" at the end of this part. The pins listed are the pre-P4a ones.]
-
-  Mechanism: the pinned scientific stack has few or no prebuilt win-arm64 wheels
-  on PyPI, so pip falls back to building from source, which wants an MSVC
-  toolchain and HDF5 development libraries, and generally fails. The pins
-  (tools/data_pipeline/pyproject.toml) are:
-
-      numpy==1.26.4      pinned: numpy >= 2 changed the ABI
-      scipy==1.11.4      pinned: scipy >= 1.12 removed `simps`
-      pandas==2.2.3
-      openmc @ git+https://github.com/openmc-dev/openmc@v0.13.3
-      (h5py and lxml arrive transitively via openmc)
-      requires-python >= 3.10, < 3.13
-
-  Note what those pin comments say: every pin exists to stay compatible with
-  openmc 0.13.3. openmc is the root of the constraint, not numpy or scipy.
-
-  x86-64 Windows is NO LONGER UNVERIFIED, as of 2026-08-05. It was tried, and
-  it FAILS - so the "cheapest first step" this paragraph used to ask for has
-  been taken, and the answer is no.
-
-  The run: Windows x86-64, Python 3.12 in a conda env, MSVC 14.51 (Visual
-  Studio 18). `pip install` gets as far as building openmc from source and dies
-  compiling openmc/data/reconstruct.c - the Cython-generated resonance
-  reconstruction module - with 12 instances of
-
-      error C2440: cannot convert from '__pyx_t_double_complex' to '_Dcomplex'
-
-  on calls to cexp/cabs/creal/cimag. That is the well-known Cython-plus-MSVC
-  complex-number incompatibility: MSVC does not implement C99 `_Complex` and
-  offers the opaque `_Dcomplex` struct instead, which Cython's generated
-  complex arithmetic does not speak. The sibling extension openmc/data/_endf.c
-  compiled fine (one benign C4244), so this is one module, not the whole
-  package.
-
-  TWO THINGS THIS CHANGES, both worth more than the bare fact:
-
-  1. THE README'S GUESS WAS WRONG ABOUT WHICH DEPENDENCY HURTS. It says openmc
-     + h5py are "fragile"; h5py never appears in this failure at all. The
-     blocker is openmc's OWN Cython extension, and it is unconditional: the pin
-     is a git tag, so pip has no wheel to fall back on and MUST compile it on
-     every platform. Linux and macOS survive that because their compilers do
-     C99 complex; MSVC is the odd one out, on x86-64 as much as on ARM. So this
-     is not really an ARM-wheel problem after all - the win-arm64 wheel story
-     is a SECOND problem stacked on top of a first one that hits plain x86-64.
-  2. PATH (c) BELOW IS DEMOTED. Dropping h5py was listed as removing "most of
-     the pain by itself". On this evidence it removes none of it on Windows -
-     reconstruct.c would still fail. The paths that survive the finding are (b)
-     move off the pinned openmc tag to a version that ships Windows wheels, and
-     (d) containerise. (a) is unaffected and still first.
-
-  Ironic detail worth keeping: resonance reconstruction is a thing CLAUDE.md
-  forbids us from doing ourselves (we consume pre-processed libraries). We are
-  blocked on compiling a module we have no intention of calling.
-
-  WHAT P4a CHANGED (Phase 10, 2026-09-24; plan.txt P4 has the measurements):
-    * CORRECTION C1 - "pip MUST compile it on every platform" STOPPED BEING
-      TRUE UPSTREAM. openmc's Cython extensions (`_endf.pyx`, `reconstruct.pyx`)
-      are absent from every tag from v0.15.1; openmc builds with plain
-      setuptools as pure Python, and its ENDF float parse moved to the `endf`
-      package, which ships wheels for every platform here (win_arm64
-      included). reconstruct.c, the file the 2026-08-05 run failed on, does not
-      exist at those tags. openmc is still not on PyPI, so pip still BUILDS it
-      from the git tag - with git and no compiler.
-    * CORRECTION C3 - h5py WAS NEVER THE PROBLEM ON ANY PLATFORM. h5py 3.16.0
-      has cp312 wheels for win_amd64 AND win_arm64 (the first win_arm64 wheel
-      was 3.15.0). Path (c) below is moot, not merely demoted.
-    * THE PINS' REASONS EXPIRED WITH 0.13.3: numpy's "ABI" mattered only while
-      openmc compiled against it, and openmc 0.15.3 falls back from `simps` to
-      `simpson` itself, so scipy is no longer pinned at all. Every remaining pin
-      now carries a reason that is still true, written at the pin
-      (pyproject.toml; plan.txt P4-D2): openmc v0.15.3 and endf==0.1.12 (can
-      change a stored number), numpy==1.26.4 and pandas==2.2.3 (what the
-      suite's claims were measured under - P4b moves them), and one Python,
-      3.12.
-    * NO BYTE MOVED: a rebuild under the new stack reproduced all five payloads
-      and every manifest key (the neutron manifests already recorded openmc
-      0.15.3 - the committed neutron build came from it - so the old 0.13.3 pin
-      could NOT reproduce them; the new one does).
-    * "NO COMPILER" IS ASSERTED, not inferred: tests/test_openmc_install.py
-      fails if the installed openmc contains an extension module (a hosted
-      windows-latest runner has MSVC, so a green install alone would prove
-      nothing), and the `pipeline` CI job now installs the whole package with
-      `--only-binary=:all:` on every label.
-    * A SECOND HOST ASSUMPTION WAS NAMED: the ENDF float parse is the host C
-      runtime's strtod (it always was - 0.13.3's endf.c ended in atof too).
-      tests/test_endf_float_parse.py checks it against Python's correctly
-      rounded float() bit for bit, and a Windows rebuild is its real test
-      (docs/edge_cases.txt).
-    WHAT IS LEFT OF PART A: ARM Windows (numpy 1.26.4 and pandas 2.2.3 have no
-    win_arm64 wheel), which is stage P4b - designed, with the measurements:
-    one reader edit for pandas 3 and a rename of 11 `np.trapz` calls.
-    [DONE, P4b, 2026-09-24: exactly those two edits; numpy 2.5.3 and pandas
-    3.0.6 (re-measured that day as the newest with a cp312 wheel on all five
-    platforms); a rebuild under them reproduced every byte and manifest key.]
-
-Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
-         [CLOSED ON LINUX 2026-09-22 by Phase 10 P2, which added the `pipeline`
-         job to .github/workflows/ci.yml and to both Linux runners. CLOSED ON
-         macOS AND WINDOWS x86-64 2026-09-24 by Phase 10 P3, which added it to
-         ci.yml's macos-latest and windows-latest and to scripts/ci-mac.sh and
-         scripts\ci-windows.bat - the job DEFINITION is closed; its first runs
-         on real Mac and Windows hardware are Lucas's (plan.txt V-P10c). Part A
-         stays unscheduled. It was carried as U4 in the retired up_next.txt
-         queue.]
-
-  Found during the G1 review and worth as much attention as Part A.
-  tools/data_pipeline/tests/ holds 19 test files (18 before P2) - the
-  binary-format round trips, the committed-binary checks, the XCOM/ESTAR
-  validation gates, the openmc-isolation test, determinism. As raised, NOTHING
-  ran them:
-
-    * .github/workflows/ci.yml had no Python step at all (four jobs, all C++);
-    * none of scripts/ci-linux.sh, ci-linux-docker.sh, ci-mac.sh, ci-windows.bat
-      invoked pytest or python.
-
-  So the portability gap was not "the pipeline runs on 2 of 3 platforms" - it
-  was "the pipeline runs on 2 of 3 platforms and is verified on 0 of 3". A
-  change to the pipeline was checked by whoever remembered to run pytest by
-  hand.
-
-  WHAT CLOSED THE LINUX HALF (Phase 10 P2, 2026-09-22):
-    * a `pipeline` job in ci.yml on `ubuntu-latest` AND `ubuntu-24.04-arm`, and
-      in scripts/ci-linux.sh and scripts/ci-linux-docker.sh (with the .bat front
-      end and the image carrying numpy + pytest), held to the parity rule by the
-      `ci parity` ctest case like every other job;
-    * WHEELS ONLY AND NO openmc, which is what keeps Part A out of Part B's way:
-      the job installs numpy==1.26.4 and pytest, nothing else. scipy and pandas
-      are imported nowhere in the package (measured at P2); both pins exist for
-      openmc's sake;
-    * the blocker P1 found and left here: readers.py imported openmc at module
-      scope, so three test files failed at COLLECTION without it and a
-      collection error aborted the whole run. The imports are function-local now
-      and all nineteen files collect;
-    * the suite asserts its own size (tools/data_pipeline/tests/conftest.py): a
-      floor on PASSED cases and a whitelist of skip reasons, so a job that
-      collapsed to "everything skipped" fails rather than reporting green.
-
-  WHAT CLOSED THE macOS AND WINDOWS HALVES (Phase 10 P3, 2026-09-24):
-    * a CORRECTION first. This entry used to say "Windows (P3, and only if Part
-      A ever allows a native install)". That was wrong: Part A is about `pip
-      install`, and neither the runners (PYTHONPATH) nor the hosted job
-      (`--no-deps`) installs openmc. Windows x86-64 was always in reach;
-    * the `pipeline` job on macos-latest and windows-latest, and in ci-mac.sh
-      and ci-windows.bat, through ONE wrapper every caller shares
-      (tools/data_pipeline/tests/run_suite.py: interpreter range and numpy pin
-      read from pyproject.toml, refused with a remedy per OS);
-    * the one Windows defect found before any Windows run: text I/O that named
-      no encoding, which under cp1252 made the suite call the committed header
-      STALE. Fixed at both ends of the data-format contract and guarded by a
-      static scan (docs/edge_cases.txt, Phase 10 P3).
-
-  WHAT IS STILL OPEN IN PART B:
-    * [CLOSED BY CHANGE at P4b, 2026-09-24: numpy 2.5.3 and pandas 3.0.6 have
-      win_arm64 wheels, `windows-11-arm` is in the job's matrix and the
-      declaration at the job is deleted, as this item asked. Its first hosted
-      run is Lucas's. The item as it stood:]
-      THE HOSTED WINDOWS-ON-ARM ARM. numpy==1.26.4 has no win_arm64 wheel - the
-      first numpy with one is 2.3.0, measured 2026-09-22 and 2026-09-24, past
-      the numpy-2 ABI boundary the pin exists for. An emulated x64 Python, a
-      from-source numpy and a relaxed pin were each ruled out (at the job in
-      ci.yml), so this arm arrives with path (b) below and not before: whoever
-      takes (b) adds `windows-11-arm` to the job's matrix and deletes that
-      declaration in the same change. Locally, a Windows-on-ARM box runs the
-      job under an emulated x64 Python, which tests the x64 C runtime;
-    * the TWO rebuild files - test_determinism.py and test_neutron_roundtrip.py
-      - which skip in CI on every platform. Since P4a the job has openmc, so
-      the reason is now only the raw evaluated data, which CI never fetches
-      (plan.txt D3); they run on a machine that has it.
-  FW-1's second "done" clause - the suite runs in CI on at least Linux and
-  macOS, ideally all three - is CLOSED apart from that one hosted arm.
-
-
-WHY IT BLOCKS NOTHING TODAY
----------------------------
-The pipeline is offline, regeneration-only tooling. The engine, the CLI, the
-GUI and the C++ tests read only the committed data/processed/*.bin files, which
-are validated by SHA-256 on open. No Python is needed to build, test, run or
-ship the project, on any platform. A contributor who never touches nuclear data
-will never notice this.
-
-That is exactly why it has survived nine phases, and exactly why it should be
-written down rather than left as folklore.
-
-
-WHY IT WILL EVENTUALLY BITE
----------------------------
-1. "Regenerable cache" is only true for someone with a Linux or macOS box. The
-   moment the data must actually be regenerated - a new evaluated library, a
-   data_format.md version bump, a bug found in the preprocessor - a Windows-only
-   contributor is blocked completely, not merely inconvenienced.
-
-2. Phase 0 is a PROJECT GATE (CLAUDE.md): the pipeline is the only place raw
-   ENDF-6/ACE/HDF5 is ever read. An unrunnable, untested gate is a gate in name
-   only. Someone editing the preprocessor on Windows cannot run its tests to
-   find out whether they broke the format contract.
-
-3. It quietly forces the ~170 MB of committed binaries (neutron 70 MB, photon
-   50 MB, neutron_thermal 40 MB, electron 15 MB, relaxation 3 MB) to stay
-   committed, because for some developers that is the ONLY way to get them.
-   Coupled concern, not a separate one: fixing the pipeline is what would make
-   "regenerate instead of commit" a real option.
-
-4. It is the kind of debt that is cheap now and expensive later. The whole
-   dependency set is anchored to one pinned openmc tag, and the distance
-   between that tag and upstream only grows - so the cost of moving off it
-   rises with every month we do not.
-
-
-LIKELY PATHS (not yet chosen - deliberately)
---------------------------------------------
-In rough order of increasing effort and increasing payoff:
-
-  (a) TEST WHAT WE HAVE. Add a CI leg that runs the pipeline's pytest suite on
-      Linux, then extend to macOS, then attempt Windows. This is Part B, it is
-      independent of Part A, and it is worth doing FIRST whatever we choose for
-      the rest: it turns "we think it works on macOS" into a fact and gives any
-      later port a regression net to land against. Cheapest item in this entry.
-
-  (b) RELAX THE PINS to whatever ships win-arm64 wheels. Bounded but not free:
-      the pins exist for openmc 0.13.3, so this means moving openmc first and
-      re-checking `simps` and the numpy 2 ABI. Would need the committed binaries
-      regenerated and byte-compared, which (a) makes safe to attempt.
-      [TAKEN, 2026-09-24, Phase 10 P4. Stage P4a moved openmc (to v0.15.3) and
-      closed Windows x86-64; stage P4b moved numpy (2.5.3) and pandas (3.0.6)
-      and closed ARM Windows.
-      No regeneration was needed: a rebuild under the new stack reproduced
-      every byte, which is what (b) was to be judged by.]
-
-  (c) DROP THE h5py / HDF5 DEPENDENCY, reading the OpenMC HDF5 through a
-      pure-Python or wheel-only reader. h5py is the single worst offender for
-      source builds on Windows, so this removes most of the pain by itself.
-      [MOOT, P4a correction C3: h5py has wheels for every platform here,
-      win_arm64 included.]
-
-  (d) SHIP THE PIPELINE AS A CONTAINER OR SELF-CONTAINED CLI so no host Python
-      environment is needed anywhere. Sidesteps the wheel problem entirely
-      rather than solving it, and is the most honest fit for "offline tooling
-      you run twice a year" - but it makes the pipeline harder to hack on, which
-      is a real cost for the one component whose correctness gates all the data.
-
-Current mitigation, and it is a workaround rather than a fix: run the pipeline
-under WSL2, in a Linux container, or on the macOS side. [Not needed on any
-named platform since P4b.]
-
-THE REMAINING UPSTREAM DISTANCE (recorded at P4a, not scheduled). openmc 0.16.0
-(2026-08-05) is the next tag, and it is NOT a drop-in: its
-`openmc.data.endf.get_evaluations` is an alias of the `endf` package's
-`get_materials` and returns `endf.material.Material`, which has no `.target` and
-no `.section` - both of which readers.py uses (`_evaluations_by_z`,
-`read_electroatomic`); measured, a build under 0.16.0 fails in
-`_evaluations_by_z`. Every other reader import still resolves, and 0.16.0 needs
-Python >= 3.12. Moving to it is its own change - readers.py's two ENDF readers
-rewritten onto the `Material` API, gated by the same byte-for-byte rebuild -
-and it is kept out of P4 so a red rebuild could never be ambiguous between a
-dependency move and a reader rewrite (plan.txt P4-D1). This is "why it will
-eventually bite" item 4, one tag later.
-
-
-WHAT WOULD "DONE" LOOK LIKE
----------------------------
-  * `pip install -e tools/data_pipeline` succeeds on Linux, macOS and Windows,
-    including ARM Windows, with no compiler and no HDF5 dev libraries; AND
-  * the pipeline's pytest suite runs in CI on at least Linux and macOS, ideally
-    all three; AND
-  * regenerating data/processed/*.bin on any platform reproduces the committed
-    binaries, verified by their SHA-256 sidecars - because a pipeline that runs
-    everywhere but produces different bytes per platform is a worse problem than
-    the one we started with.
-
-That last clause is the one to design for from the start, not to discover at the
-end. It is the same class of problem as the pow() portability bug fixed in the
-G1 review (docs/edge_cases.txt): the moment a committed artefact is compared
-against a freshly computed one, "which platform computed it" becomes a question
-the design has to have an answer to.
-
-  THE THIRD CLAUSE, ANSWERED FOR THE EPICS LIBRARIES (Phase 10 P5,
-  2026-09-23). The answer is "no platform": every number the writers store is
-  defined by a standard - correctly rounded logs and exps, separate IEEE
-  operations, a correctly rounded sum - through
-  tools/data_pipeline/data_pipeline/canonical.py, and photon.bin and
-  electron.bin were regenerated that way (relaxation.bin stores no computed
-  value and came out byte-identical). REPRODUCED ON TWO PLATFORMS: the
-  original Linux x86-64 session and the macOS arm64 follow-up review on
-  2026-09-23. On the Mac, all three EPICS rebuild hashes match after the R1-R3
-  repairs, in a 300-pass full pipeline run in conda nse (plan.txt, P5 FOLLOW-UP REVIEW). This
-  supplies plan.txt V-P10e(d)'s second-platform check. Windows could not
-  rebuild until Part A moved, so there the claim
-  rests on construction plus the exact offline check of the stored logs, which
-  needs no openmc and runs wherever the suite does. [Since P4a a Windows
-  x86-64 rebuild is possible; the first one is Lucas's, plan.txt V-P10d(d),
-  and it is also the real test of the strtod assumption above.] The neutron libraries were
-  already reproducible - no neutron array is computed from a transcendental
-  (Phase 10 P1's sweep) - and P5 did not rebuild them. A full
-  `python -m data_pipeline all` on Lucas's macOS arm64 machine on 2026-09-24
-  then reproduced all five binaries, neutron.bin and neutron_thermal.bin
-  included - the first neutron rebuild on a second platform (plan.txt, P5
-  MACOS FULL REBUILD).
+THE REMAINING UPSTREAM DISTANCE (recorded at P4a, unscheduled):
+  `openmc 0.16.0` (2026-08-05) is the next tag, and it is NOT a drop-in: its
+  `openmc.data.endf.get_evaluations` is an alias of `endf.get_materials` and
+  returns `endf.material.Material`, which has no `.target` and no `.section` -
+  both of which `readers.py` uses (`_evaluations_by_z`, `read_electroatomic`).
+  Measured at `P4a`: a build under `0.16.0` fails in `_evaluations_by_z`. Every
+  other reader import still resolves, and `0.16.0` requires Python >= 3.12.
+  Moving to `0.16.0` requires rewriting those two ENDF readers onto the
+  `Material` API as its own change, gated by the same byte-for-byte rebuild
+  (`P4-D1` in `docs/completed_plan.md`).
 
 
 -------------------------------------------------------------------------------
@@ -403,7 +101,7 @@ FW-4  THREE TESTS IN THE THREAD-SAFETY CHECKER PROVE LESS THAN THEIR NEIGHBOURS
 Status:   open, not blocking - none is a wrong answer
 Owner:    unassigned
 Raised:   2026-08-19 (Phase 9 G2b-C0e review)
-See also: plan_finished.txt "G2b-C0e", scripts/lint/thread_safety/report.py,
+See also: docs/completed_plan.md "G2b-C0e", scripts/lint/thread_safety/report.py,
           scripts/lint/check_thread_safety_selftest.py
 
 C0e closed the gaps it went looking for and fixed the three defects behind
@@ -601,7 +299,7 @@ are named because they are the ones that fail in the field:
 
   * the throw paths - a cross-section table queried outside its coverage window,
     a threshold below the evaluation's edge, a malformed .nse rejected by the
-    reader vs by validate(). docs/edge_cases.txt is a long list of behaviours we
+    reader vs by validate(). docs/edge_cases.md is a long list of behaviours we
     believe are pinned; coverage is how you find the ones that are only
     DESCRIBED.
   * the geometry edge cases - a ray exactly on a surface, a degenerate CSG node,
@@ -624,159 +322,10 @@ threshold is a metric that gets gamed the moment it is enforced, and this
 project's tests are written to pin behaviour rather than to touch lines - a
 number that pushed them the other way would make the suite worse. The useful
 artefact is the REPORT, read once per phase, with anything surprising in it
-turned into a test or an edge_cases.txt entry. If it ever becomes a CI job it
+turned into a test or a docs/edge_cases.md entry. If it ever becomes a CI job it
 belongs on the sanitiser leg's cadence, not the fast gate: an instrumented build
 plus a full run is minutes, and the fast gate stays fast by not acquiring jobs
 like this one.
-
-
--------------------------------------------------------------------------------
-FW-9  THE GUI'S MEMORY CEILING IS A FIXED FIGURE WITH NO WAY TO SET IT FROM
-      THE APP
--------------------------------------------------------------------------------
-Status:   closed 2026-12-07 by GUI Overhaul Parts 3 & 5 (app/core/settings.{hpp,cpp}
-          and app/src/ui/settings_modal.{hpp,cpp}). Kept below as historical record.
-Owner:    unassigned
-Raised:   2026-09-08 (Phase 9 G5d readiness pass; Lucas answered G5-Q2 with
-          this as the intended next step)
-See also: plan_finished.txt G5-Q2 and G5d-D6,
-          app/core/budget.{hpp,cpp} (from G5d A10)
-
-G5d's A10 refuses to START a run whose whole-run memory footprint exceeds a
-ceiling, because nothing else in the project bounds the pool multiplication (a
-default-capped 2M-accumulator mesh is 313 MiB across 4 copies at one thread and
-10 GiB across 131 at a hundred and twenty-eight, and every one of those passes
-validate()) or the track caps (which R31's own comment declines to bound on
-purpose, on the grounds that the CLI reports the failure - an answer a GUI does
-not have, because in a GUI the box IS the machine).
-
-The ceiling ships as a FIXED 4 GiB, overridable by an environment variable on
-the data directory's idiom. That figure is defensible - above a legitimate
-default-capped mesh on an ordinary desktop, below what would swap a 16 GiB
-laptop - and it is still a number chosen for somebody else's machine. A user on
-a 128 GiB workstation has to set an environment variable before starting the
-app to run something their machine would take comfortably, and a user on an
-8 GiB laptop is allowed to ask for something it will not.
-
-WHAT IT WOULD TAKE: a settings surface in the app with a box that sets the
-ceiling, persisted the way G5e's recent-file list is persisted. G5-Q3 settled
-where that lives and G5e LANDED it, so this entry now inherits a fact rather
-than an answer: `$XDG_CONFIG_HOME/nse/recent` (falling back to `$HOME/.config`),
-`%APPDATA%\nse\recent`, `~/Library/Application Support/nse/recent`, resolved in
-`main()` and handed to the model as a VALUE - which is the shape a ceiling would
-take too. What a settings file needs that the recent list does not is a
-key/value grammar; one path per line will not carry a second setting.
-The ceiling is a VALUE on the budget policy object precisely so that this is
-additive: no other file changes, and the refusal, its message and its cases are
-untouched.
-
-AND IT WOULD CARRY A SECOND CONTROL WHEN IT ARRIVES: the recent-file path
-itself, which G5e deliberately left as an environment variable
-(`NSE_RECENT_FILE`) on this entry's own precedent - the path is a value on the
-file model, so anything that sets it reaches no other file. One surface, two
-boxes; neither is worth a settings file on its own. FW-10 asks the same surface
-for two more, on the same grounds and for the same reason.
-
-AND THE SECOND STEP, IF IT IS EVER WANTED: default the ceiling to a fraction of
-physical memory rather than to a figure. That was G5-Q2's second candidate and
-it was rejected for the right reasons at the time - three platform paths plus a
-fallback, in a library (`nse_app_core`) that depends on the engine and the
-standard library and nothing else, and a query that has to become a fakeable
-seam before a case can reach the refusal through it. It gets cheaper once there
-is a settings surface to override it from, because the query stops being the
-only thing standing between a user and a wrong answer. Do the box first.
-
-
--------------------------------------------------------------------------------
-FW-10 THE APP SYNCS TO THE DISPLAY WITH NO WAY TO TURN THAT OFF, AND ON macOS
-      IT COSTS THE INTERACTION ITS SMOOTHNESS
--------------------------------------------------------------------------------
-Status:   closed 2026-12-07 by GUI Overhaul Parts 3 & 5 (app/core/settings.{hpp,cpp},
-          app/src/platform/window.{hpp,cpp}, app/src/main.cpp, and
-          app/src/ui/settings_modal.{hpp,cpp}). Kept below as historical record.
-Owner:    unassigned
-Raised:   2026-09-17 (Lucas, panning the viewport on an M5 MacBook Pro;
-          investigated in the same session)
-See also: FW-9 (the settings surface these boxes live on),
-          app/src/platform/window.cpp (the swap-interval call and its reason),
-          app/core/frame_stats.{hpp,cpp} and G5f-D2 (the frame-time report),
-          docs/edge_cases.txt at the G5f-D2 entry (what a native mean means
-          now that nothing asks the swap to wait)
-
-WHAT HAPPENED. The window asked for vsync when the context was created and
-nothing could change it afterwards - one line, no flag, no setting. On an M5
-MacBook Pro, panning the viewport hitched badly enough to be the first thing a
-user notices; the same build on Windows with an RTX 4080 did not. A build with
-the swap interval set to 0 fixed it outright (Lucas, 2026-09-17), and that is
-what now ships: the default is the one this entry argues for, arriving before
-the box that would make it settable, because a default nobody can change is
-still better when it is the right one.
-
-WHAT THAT LEAVES, AND IT IS A REAL COST, NOT A ROUNDING ONE: the loop is
-UNCAPPED. An idle window redraws a wireframe that did not move as fast as the
-machine allows, which on a laptop is battery and fans, and during a run it is
-GUI frames competing with the transport workers for the same cores. Accepted
-deliberately for now - the hitching was the defect a user met, an uncapped
-redraw is one they have to look for - and it is the first thing the cap below
-answers. Anyone reading a power figure off this app before the cap lands is
-measuring that decision.
-
-IT IS NOT THE APP'S WORK, AND THAT WAS MEASURED RATHER THAN ASSUMED. A temporary
-per-stage instrument over the frame loop (Linux, llvmpipe, 400-frame passes, not
-committed): the whole CPU side of a frame - eleven panels, the per-frame
-scenario re-validation, the controller poll - cost 0.60 ms idle and 0.75 ms with
-the camera DRIVEN EVERY FRAME by `--camera-smoke`, which also reads the entire
-framebuffer back each frame; the scene draw went 0.09 ms to 0.15 ms. The
-geometry and track upload keys are keyed to the scene and to a mapping that
-depends only on the model bounds (G6d-D4), so a camera gesture uploads nothing
-and re-draws the same two GL_LINES calls it drew while the picture was still. A
-pan cannot be adding work; the frame is spent in presentation.
-
-WHY macOS AND NOT WINDOWS IS NOT DIAGNOSED, and is named rather than guessed at.
-What is known: Apple deprecated OpenGL, and on Apple Silicon a 3.3 core context
-runs on a compatibility layer over Metal. With vsync on, a frame that misses the
-display's deadline waits a whole interval, so the rate falls in steps rather
-than degrading - 120 to 60 to 40 on a ProMotion panel - and a dropped frame is
-only VISIBLE while the picture is moving, which is why panning is where it shows
-up. Lucas's own macOS app-smoke logs sit right at that boundary: last-100 means
-of 12.00, 8.75 and 9.17 ms against a 120 Hz interval of 8.3 ms. Consistent with
-the explanation; not a demonstration of it.
-
-WHAT IT WOULD TAKE (the first three bullets are Lucas's, decided 2026-09-17):
-  * TWO BOXES on FW-9's surface: vsync on/off, and a maximum frame rate.
-  * VSYNC DEFAULTS TO OFF - LANDED 2026-09-17, ahead of the box, as the whole
-    of what this entry has shipped. What the box still owes is the OTHER
-    direction: a user who wants the sync back (a tearing-sensitive display, a
-    machine where it costs nothing) cannot ask for it today, and the reason
-    for the default needs writing where they will read it rather than only in
-    a comment in the platform layer.
-  * THE CAP DEFAULTS TO THE DISPLAY'S REFRESH RATE where the platform reports
-    one (`glfwGetVideoMode(glfwGetPrimaryMonitor())->refreshRate`), and to a
-    fixed figure where it does not. Uncapped is a laptop running its fans to
-    redraw a wireframe that did not move.
-  * THE POLICY IS A VALUE ON THE PLATFORM SEAM, the shape FW-9's ceiling already
-    has: the window is TOLD what to do rather than deciding it, `main()`
-    resolves it, and a headless case pins the resolution - the cap is the
-    reported rate, the cap is the fallback when nothing is reported, vsync is
-    off unless set - with no window anywhere. The swap-interval call and the
-    wait stay on the far side of that seam, where the headless suite does not
-    reach, exactly as they are now.
-
-THREE THINGS TO GET RIGHT, named here so they are not met late:
-  * A REFRESH RATE IS PER MONITOR AND A WINDOW MOVES BETWEEN THEM. A figure read
-    once at startup is wrong the moment the window is dragged to the other
-    screen, so the cap is a value the loop can re-read, not a constant.
-  * A VARIABLE-REFRESH DISPLAY ANSWERS WITH ONE NUMBER THAT IS NOT THE WHOLE
-    TRUTH: ProMotion is 48-120 Hz and the query returns the mode's rate.
-  * A CAP MUST WAIT, NOT SPIN. A busy-wait that hits a frame rate exactly costs
-    the battery what the vsync was costing the smoothness.
-
-AND IT MOVES WHAT THE SMOKE'S FRAME-TIME LINE MEANS (G5f-D2). With vsync on,
-`frame time: mean ...` is mostly the display's interval; with it off it is what
-a frame actually costs. The measurement G5f-D2 defines - the DIFFERENCE between
-two passes on one machine - survives that, but the figures themselves move, and
-a reader comparing a new log with an old one should know why rather than read it
-as a regression.
 
 
 -------------------------------------------------------------------------------
@@ -785,7 +334,8 @@ FW-11 THE TWO STANDALONE BENCHMARK DRIVERS COULD BE nse_cli RUNS, AND ONE OF
 -------------------------------------------------------------------------------
 
 Recorded here at the Phase 9 close-out (G6g, S17, under G-D9 - in
-plan_finished.txt since the phase closed and plan.txt was retired) rather
+docs/completed_plan.md since the phase closed and docs/plan.md moved to Phase
+10) rather
 than left as an open question inside a phase that is finishing - an open
 question with no owner and no phase is the shape that rots. It was Phase 9's O5
 and G2-O8, asked again at G6-R10, and the disposition each time was KEEP BOTH.
@@ -824,7 +374,7 @@ WHAT WOULD CLOSE IT:
 
 COST OF LEAVING IT: two programs that no CI job runs, whose numbers reach the
 plan only when someone runs them by hand. That is already true and already
-recorded (rough_plan.txt's Phase 8 N5 row quotes cask_convergence figures), so
+recorded (docs/rough_plan.md's Phase 8 N5 record in docs/completed_plan.md), so
 this entry is about tidiness and reachability rather than a defect.
 
 -------------------------------------------------------------------------------
@@ -834,7 +384,7 @@ FW-12 NO NAVIGABLE MAP OF HOW THE CODEBASE FITS TOGETHER: ARCHITECTURE.md IS
 Status:   open, not blocking - nothing is wrong or missing, this is reach
 Owner:    unassigned
 Raised:   2026-09-21 (asked directly, after the Phase 9 close-out)
-See also: ARCHITECTURE.md, cmake/no_gui_includes.cmake, CLAUDE.md "Repository
+See also: ARCHITECTURE.md, cmake/no_gui_includes.cmake, AGENTS.md "Repository
           layout" (the seam-level rule ARCHITECTURE.md is held to)
 
 WHAT IS WANTED. An interactive document - HTML or otherwise - that shows how
