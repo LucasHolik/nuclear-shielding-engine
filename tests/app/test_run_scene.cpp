@@ -192,10 +192,13 @@ TEST_CASE("Apply keeps the old scene until collection then selects the new run",
 {
   RunController controller(repo_data_handle());
   configure(controller);
-  auto scenario = cask_scenario(2);
+  auto scenario = cask_scenario(1'000'000);
   REQUIRE(controller.start(scenario));
   REQUIRE(wait_compiling(controller));
+  REQUIRE(controller.state() == RunState::running);
+  REQUIRE(controller.run_scene() != nullptr);
   const auto id = controller.run_scene()->id;
+  scenario.histories = 2;
   scenario.shells.back().label = "applied";
   controller.show_working_preview(true);
   controller.request_apply(scenario);
@@ -214,13 +217,15 @@ TEST_CASE(
 {
   const bool open = GENERATE(false, true);
   const bool finish = GENERATE(false, true);
-  auto scenario = cask_scenario(2);
+  auto scenario = cask_scenario(finish ? 2 : 1'000'000);
   EditModel model(repo_data_handle(), scenario);
   RunController controller(repo_data_handle());
   configure(controller);
   FileModel files;
   REQUIRE(controller.start(scenario));
   REQUIRE(wait_compiling(controller));
+  if(!finish)
+    REQUIRE(controller.state() == RunState::running);
   const auto id = controller.run_scene()->id;
   if(finish)
     REQUIRE(drain(controller));
@@ -238,6 +243,7 @@ TEST_CASE(
   REQUIRE(drain(controller));
   CHECK(controller.frame() == nullptr);
   CHECK(controller.invariants() == nullptr);
+  scenario.histories = 2;
   REQUIRE(controller.start(scenario));
   REQUIRE(wait_compiling(controller));
   CHECK(controller.run_scene()->id > id);
