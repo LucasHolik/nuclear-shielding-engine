@@ -5,40 +5,101 @@
 
 #include "edit_model.hpp"
 
+#include "nse/transport/particle.hpp"
+
 #include <imgui.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace nse::app
 {
 
 // Each draws a labelled text box over `field` and returns true when the model
 // was WRITTEN - that is, the text read, and the value it read differs from what
-// the field already held. A refused text writes nothing and leaves the message
-// under the box. When `mono_font` is non-null, the input field uses it.
+// the field already held. While focused, invalid intermediate keystrokes
+// highlight the border and show the error in a tooltip (avoiding layout-jumping
+// wrapped text); on blur or Enter the wrapped error text renders underneath,
+// and Esc reverts the active box cleanly to the model's value.
 bool u64_box(const BoxScope &boxes, const char *label, std::uint64_t &field,
              ImFont *mono_font = nullptr, const char *error_name = nullptr);
+bool u64_box(NumberBox &box, const char *label, std::uint64_t &field,
+             ImFont *mono_font = nullptr, const char *error_name = nullptr,
+             const char *tooltip = nullptr, bool inline_error_only = false,
+             float width = 0.0f, std::uint64_t min_value = 0);
 bool unsigned_box(const BoxScope &boxes, const char *label, unsigned &field,
                   ImFont *mono_font = nullptr,
                   const char *error_name = nullptr);
+bool unsigned_box(NumberBox &box, const char *label, unsigned &field,
+                  ImFont *mono_font = nullptr, const char *error_name = nullptr,
+                  const char *tooltip = nullptr, bool inline_error_only = false,
+                  float width = 0.0f);
 bool size_box(const BoxScope &boxes, const char *label, std::size_t &field,
               ImFont *mono_font = nullptr, const char *error_name = nullptr);
 bool double_box(const BoxScope &boxes, const char *label, double &field,
                 ImFont *mono_font = nullptr, const char *error_name = nullptr);
+bool double_box(NumberBox &box, const char *label, double &field,
+                ImFont *mono_font = nullptr, const char *error_name = nullptr,
+                const char *tooltip = nullptr, bool inline_error_only = false,
+                float width = 0.0f, bool require_positive = false);
 
-// A text field (scenario name, shell label) backed by NumberBox so edits are
-// staged cleanly and over-long file strings are shown safely without
-// truncation.
+// Compact single-line numeric inputs for toolbars (error shown via tooltip
+// only, never wrapped underneath).
+bool compact_u64_box(const BoxScope &boxes, const char *label, float width,
+                     std::uint64_t &field, ImFont *mono_font = nullptr,
+                     const char *error_name = nullptr,
+                     const char *tooltip = nullptr);
+bool compact_unsigned_box(const BoxScope &boxes, const char *label, float width,
+                          unsigned &field, ImFont *mono_font = nullptr,
+                          const char *error_name = nullptr,
+                          const char *tooltip = nullptr);
+
+// A dynamic-length text field (scenario name, shell label) backed by StringBox
+// so arbitrary lengths edit cleanly and trailing whitespace trims on commit.
 bool string_box(const BoxScope &boxes, const char *label, std::string &field);
 
 // Inline validation banner shown at the top of an authoring panel.
 void draw_validation_banner(std::span<const std::string> problems);
 
 // Prominent banner shown when displayed results no longer match working edits.
-void draw_stale_banner(const char *message);
+// Optional inline action button sets `*action_requested = true` when clicked.
+void draw_stale_banner(const char *message, bool *action_requested = nullptr,
+                       const char *action_label = nullptr,
+                       bool action_enabled = true);
+
+// Capitalise the first ASCII letter of a status or diagnostic label.
+std::string capitalise_label(std::string_view text);
+
+// Amber notice shown when Working Preview suppresses result overlays. Returns
+// true when the user clicks "Show compiled run".
+bool draw_working_preview_notice(const char *id);
+
+// State for the inline energy-bin generator inside `edges_editor`.
+struct EdgeGeneratorState
+{
+  double min_MeV = 0.01;
+  double max_MeV = 20.0;
+  std::size_t bins = 16;
+  bool log_spaced = true;
+  std::string error;
+};
+
+// Shared collapsible energy-edges editor with bin-count header, per-edge
+// editing/removal (preserving unrelated NumberBoxes), guarded Add edge, and
+// inline bin generator.
+void edges_editor(const BoxScope &boxes, const char *id, const char *tree_title,
+                  std::vector<double> &edges, EdgeGeneratorState &gen,
+                  ImFont *mono_font = nullptr);
+
+// Shared flux-to-dose table combo with energy-coverage readout and amber
+// mismatch warning when `expected_species` does not match the chosen table.
+void dose_table_picker(const char *label, std::string &field,
+                       std::optional<transport::ParticleType> expected_species);
 
 // Wrapped coloured / muted text helpers (ImGui::TextColored and
 // ImGui::TextDisabled do not wrap and clip horizontally in narrow panels).

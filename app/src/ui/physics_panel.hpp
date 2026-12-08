@@ -13,8 +13,10 @@ class PhysicsPanel
 {
 public:
   // Returns whether the docked window body ran this frame.
-  bool draw(EditModel &model, const UiFonts &fonts = {},
-            bool *p_open = nullptr);
+  bool draw(EditModel &model, const UiFonts &fonts = {}, bool *p_open = nullptr,
+            bool *focus_geometry_requested = nullptr);
+
+  bool has_input_errors(const EditModel &model);
 
 private:
   NumberBoxes boxes_;

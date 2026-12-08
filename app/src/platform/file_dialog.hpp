@@ -40,6 +40,8 @@ public:
                              const std::string &default_name = {}) const;
   DialogResult
   pick_export_folder(const std::filesystem::path &default_dir = {}) const;
+  DialogResult pick_recent_file(const std::filesystem::path &default_dir = {},
+                                const std::string &default_name = {}) const;
 
 private:
   bool available_ = false;

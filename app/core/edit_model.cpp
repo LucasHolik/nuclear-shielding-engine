@@ -1,6 +1,7 @@
 #include "edit_model.hpp"
 
 #include "nse/data/presets.hpp"
+#include "nse/tally/dose_tables.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -11,6 +12,7 @@
 #include <iterator>
 #include <limits>
 #include <locale>
+#include <numeric>
 #include <span>
 #include <sstream>
 #include <system_error>
@@ -51,6 +53,45 @@ std::string_view trim(std::string_view text)
   while(!text.empty() && is_space(text.back()))
     text.remove_suffix(1);
   return text;
+}
+
+bool is_decimal_float_syntax(std::string_view v)
+{
+  std::size_t i = 0;
+  if(i < v.size() && (v[i] == '+' || v[i] == '-'))
+    ++i;
+  std::size_t mantissa_digits = 0;
+  while(i < v.size() && v[i] >= '0' && v[i] <= '9')
+  {
+    ++mantissa_digits;
+    ++i;
+  }
+  if(i < v.size() && v[i] == '.')
+  {
+    ++i;
+    while(i < v.size() && v[i] >= '0' && v[i] <= '9')
+    {
+      ++mantissa_digits;
+      ++i;
+    }
+  }
+  if(mantissa_digits == 0)
+    return false;
+  if(i < v.size() && (v[i] == 'e' || v[i] == 'E'))
+  {
+    ++i;
+    if(i < v.size() && (v[i] == '+' || v[i] == '-'))
+      ++i;
+    std::size_t exp_digits = 0;
+    while(i < v.size() && v[i] >= '0' && v[i] <= '9')
+    {
+      ++exp_digits;
+      ++i;
+    }
+    if(exp_digits == 0)
+      return false;
+  }
+  return i == v.size();
 }
 
 } // namespace
@@ -140,16 +181,18 @@ NumberRead read_double(std::string_view text, double &out)
   }
   if(in.fail())
   {
-    // The stream cannot say which of the two it was, so the magnitude is
-    // tested first: a number too large to hold sets failbit exactly as
+    // The stream cannot say which of the two it was, so syntax is checked
+    // first: an overflowing decimal literal sets failbit just as non-numeric
     // rubbish does, and they are not the same mistake.
-    const bool looks_numeric =
-        value.find_first_of("0123456789") != std::string_view::npos;
-    return refuse(looks_numeric ? "is larger than a double can hold."
-                                : "is not a number.");
+    return refuse(is_decimal_float_syntax(value)
+                      ? "is larger than a double can hold."
+                      : "is not a number.");
   }
   if(!in.eof())
   {
+    const int next = in.peek();
+    if(next == 'e' || next == 'E' || next == '.' || next == '+' || next == '-')
+      return refuse("is not a number.");
     in >> std::ws;
     if(!in.eof())
       return refuse("has trailing characters after the number.");
@@ -205,6 +248,13 @@ NumberBox &NumberBoxes::box(std::string_view key)
   return boxes_.emplace(std::string(key), NumberBox{}).first->second;
 }
 
+StringBox &NumberBoxes::string_box(std::string_view key)
+{
+  if(const auto it = strings_.find(key); it != strings_.end())
+    return it->second;
+  return strings_.emplace(std::string(key), StringBox{}).first->second;
+}
+
 void NumberBoxes::sync(std::uint64_t generation)
 {
   if(generation_ == generation)
@@ -215,6 +265,24 @@ void NumberBoxes::sync(std::uint64_t generation)
   // dropping it costs one lookup; a box that is REFUSING would otherwise keep
   // its characters and its message against a field it was never typed over.
   boxes_.clear();
+  strings_.clear();
+}
+
+bool NumberBoxes::any_error() const
+{
+  return std::any_of(boxes_.begin(), boxes_.end(), [](const auto &entry) {
+    return !entry.second.message.empty();
+  });
+}
+
+void NumberBoxes::erase_prefix(std::string_view prefix)
+{
+  std::erase_if(boxes_, [prefix](const auto &entry) {
+    return entry.first.starts_with(prefix);
+  });
+  std::erase_if(strings_, [prefix](const auto &entry) {
+    return entry.first.starts_with(prefix);
+  });
 }
 
 BoxScope::BoxScope(NumberBoxes &boxes, const EditModel &model) : boxes_(boxes)
@@ -262,6 +330,57 @@ void remove_shell(sim::Scenario &scenario, std::size_t index)
     return;
   scenario.shells.erase(scenario.shells.begin() +
                         static_cast<std::ptrdiff_t>(index));
+}
+
+namespace
+{
+double shell_dimension_thickness(const sim::Scenario &scenario,
+                                 std::size_t index,
+                                 double sim::ShellSpec::*field)
+{
+  if(index >= scenario.shells.size())
+    return 0.0;
+  const double current = scenario.shells[index].*field;
+  if(index == 0)
+    return current;
+  return current - scenario.shells[index - 1].*field;
+}
+} // namespace
+
+double shell_radial_thickness_cm(const sim::Scenario &scenario,
+                                 std::size_t index)
+{
+  return shell_dimension_thickness(scenario, index,
+                                   &sim::ShellSpec::outer_radius_cm);
+}
+
+double shell_axial_thickness_cm(const sim::Scenario &scenario,
+                                std::size_t index)
+{
+  return shell_dimension_thickness(scenario, index,
+                                   &sim::ShellSpec::half_height_cm);
+}
+
+void insert_shell_after(sim::Scenario &scenario, std::size_t index)
+{
+  if(scenario.shells.empty() || index >= scenario.shells.size() - 1)
+  {
+    add_shell(scenario);
+    return;
+  }
+  const sim::ShellSpec &before = scenario.shells[index];
+  const sim::ShellSpec &after = scenario.shells[index + 1];
+  sim::ShellSpec inserted;
+  inserted.label = "shell " + std::to_string(scenario.shells.size() + 1);
+  inserted.material = before.material;
+  inserted.importance = before.importance;
+  inserted.outer_radius_cm =
+      std::midpoint(before.outer_radius_cm, after.outer_radius_cm);
+  inserted.half_height_cm =
+      std::midpoint(before.half_height_cm, after.half_height_cm);
+  scenario.shells.insert(scenario.shells.begin() +
+                             static_cast<std::ptrdiff_t>(index + 1),
+                         std::move(inserted));
 }
 
 void swap_shell_contents(sim::Scenario &scenario, std::size_t a, std::size_t b)
@@ -321,6 +440,75 @@ bool has_recommended_electron_switches(const sim::Scenario &scenario)
   probe.physics.electrons = scenario.physics.electrons;
   apply_recommended_electron_switches(probe);
   return probe.physics.electrons == scenario.physics.electrons;
+}
+
+bool fit_mesh_to_geometry(sim::Scenario &scenario)
+{
+  if(scenario.shells.empty())
+    return false;
+  double r_max = 0.0;
+  double h_max = 0.0;
+  for(const sim::ShellSpec &shell : scenario.shells)
+  {
+    if(!std::isfinite(shell.outer_radius_cm) || shell.outer_radius_cm <= 0.0 ||
+       !std::isfinite(shell.half_height_cm) || shell.half_height_cm <= 0.0)
+      return false;
+    r_max = std::max(r_max, shell.outer_radius_cm);
+    h_max = std::max(h_max, shell.half_height_cm);
+  }
+  scenario.tallies.mesh.lo_cm = {-r_max, -r_max, -h_max};
+  scenario.tallies.mesh.hi_cm = {r_max, r_max, h_max};
+  return true;
+}
+
+std::vector<double> generate_energy_edges(double low_MeV, double high_MeV,
+                                          std::size_t bins, bool log_spaced)
+{
+  constexpr std::size_t kMaxGeneratedBins = 4096;
+  if(!std::isfinite(low_MeV) || !std::isfinite(high_MeV) || low_MeV <= 0.0 ||
+     high_MeV <= low_MeV || bins == 0 || bins > kMaxGeneratedBins)
+    return {};
+
+  std::vector<double> edges(bins + 1);
+  edges.front() = low_MeV;
+  edges.back() = high_MeV;
+  const double log_lo = log_spaced ? std::log(low_MeV) : 0.0;
+  const double log_hi = log_spaced ? std::log(high_MeV) : 0.0;
+  for(std::size_t i = 1; i < bins; ++i)
+  {
+    const double t = static_cast<double>(i) / static_cast<double>(bins);
+    edges[i] = log_spaced ? std::exp(log_lo + t * (log_hi - log_lo))
+                          : low_MeV + t * (high_MeV - low_MeV);
+  }
+  for(std::size_t i = 0; i < edges.size(); ++i)
+  {
+    if(!std::isfinite(edges[i]))
+      return {};
+    if(i > 0 && !(edges[i] > edges[i - 1]))
+      return {};
+  }
+  return edges;
+}
+
+std::optional<std::pair<double, double>>
+dose_table_energy_range(std::string_view table_name)
+{
+  const tally::FluxToDoseTable *table = tally::find_dose_table(table_name);
+  if(table == nullptr)
+    return std::nullopt;
+  return std::pair<double, double>{table->e_min(), table->e_max()};
+}
+
+bool dose_table_matches_species(std::string_view table_name,
+                                transport::ParticleType species)
+{
+  if(table_name.empty())
+    return true;
+  if(table_name == "icru95_photon")
+    return species == transport::ParticleType::photon;
+  if(table_name == "icrp74_neutron")
+    return species == transport::ParticleType::neutron;
+  return false;
 }
 
 bool is_availability_message(std::string_view message)
@@ -393,16 +581,51 @@ void EditModel::set_data(std::shared_ptr<const data::DataSet> data)
   refresh();
 }
 
-std::vector<std::string>
-EditModel::section_problems(ScenarioSection section) const
+namespace
+{
+template <class Pred>
+std::vector<std::string> filter_problems(const std::vector<std::string> &list,
+                                         Pred pred)
 {
   std::vector<std::string> out;
-  for(const std::string &problem : problems_)
+  for(const std::string &problem : list)
   {
-    if(problem_section(problem) == section)
+    if(pred(problem))
       out.push_back(problem);
   }
   return out;
+}
+} // namespace
+
+std::vector<std::string>
+EditModel::section_problems(ScenarioSection section) const
+{
+  return filter_problems(problems_, [section](std::string_view problem) {
+    return problem_section(problem) == section;
+  });
+}
+
+std::vector<std::string> EditModel::mesh_problems() const
+{
+  return filter_problems(problems_, [](std::string_view problem) {
+    return problem.starts_with("mesh tally:");
+  });
+}
+
+std::vector<std::string> EditModel::tracks_problems() const
+{
+  return filter_problems(problems_, [](std::string_view problem) {
+    return problem.starts_with("track recorder:");
+  });
+}
+
+std::vector<std::string> EditModel::cell_tally_problems() const
+{
+  return filter_problems(problems_, [](std::string_view problem) {
+    return problem_section(problem) == ScenarioSection::tallies &&
+           !problem.starts_with("mesh tally:") &&
+           !problem.starts_with("track recorder:");
+  });
 }
 
 void EditModel::refresh()

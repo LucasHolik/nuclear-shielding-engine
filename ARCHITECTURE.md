@@ -288,19 +288,20 @@ or graphics dependencies.
 
 | Component | Responsibility |
 | --- | --- |
-| `EditModel` and edit helpers | Own the working scenario, dirty state, replacement generation, late data attachment, section-routed validation and shortest round-trip numeric input rules. |
-| `FileModel` | Loads scenarios, verifies canonical round trips before saving, and manages recent paths (with live recent-file path switching). |
+| `EditModel` and edit helpers | Own the working scenario, dirty state, replacement generation, late data attachment, section- and sub-panel-routed validation (`mesh_problems`, `tracks_problems`, `cell_tally_problems`), shell/mesh/energy-edge authoring helpers, and generation-scoped numeric/string box buffers (`NumberBoxes`, `StringBox`) with shortest round-trip input rules. |
+| `FileModel` | Loads scenarios, verifies canonical round trips before saving, and manages recent paths (including clearing and live recent-file path switching). |
 | `preset_materials` and `AsyncDataLoader` | Adapt the shared data set and preset catalogue for startup and analytic plots, loading `DataSet` asynchronously off the UI thread. |
 | `budget` | Applies the app's memory policy to shared engine footprint calculations. |
-| `RunController` | Owns one compiled run (compiled asynchronously on a background worker), asynchronous lifetime, start/stop/apply/discard transitions, live intra-chunk progress and staleness snapshots, the standing display request, the collected-run view refresh and the UI exception boundary. |
+| `RunController` | Owns one compiled run (compiled asynchronously on a background worker), asynchronous lifetime, start/stop/apply/discard transitions, live intra-chunk progress, physics-relevant staleness checks (ignoring `scenario.name`), adaptive primary Run/Re-run/Restart control classification (`resolve_primary_run_control`), the standing display request, the collected-run view refresh and the UI exception boundary. |
 | `run_snapshot` and `SnapshotPublisher` | Copy run invariants and observer-visible results into buffers whose ownership is exchanged between worker and UI, bounded by a display budget and carrying one exactly copied mesh voxel; the UI's request crosses as one guarded value. |
 | `run_scene` | Copies spatial metadata and compiled-cell descriptions, validates preview graphics values, builds the per-run framing union and selects the active geometry. |
-| `camera` | Owns camera pose, finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
-| `viewport_input` | Resolves scene identity, reset and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
+| `camera` | Owns camera pose, view presets (`CameraPreset`: Iso, XY, XZ, YZ), finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
+| `viewport_guides` | Builds opt-in normalised 3D line-segment guides (selected voxel highlight, source crosshair and pencil-beam arrow, mesh bounds wireframe, and XYZ axes triad) in GUI-free core coordinates, dropping unrepresentable parts cleanly. |
+| `viewport_input` | Resolves scene identity, reset, view-preset persistence and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
 | `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, carries `TrackDisplay::visible` as a draw-only toggle, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
 | `mesh_plane` | Owns every statement about where a mesh voxel is: the plane-to-grid mapping and its in-plane extents, which world axis a row, a column and the slice normal run along, the plane's world rectangle and voxel spans, the cell grid a sampled picture is drawn as, and the ray that names an original voxel. |
 | `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker; derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic; and builds the drawn slice's two flat vertex streams with their separate upload keys, its display cost, the draw-time visibility fence, the picture a click was aimed at and the rule saying whether a click on it may be recorded as a selection at all. |
-| `layout` | Holds the dock layout's version (`kLayoutVersion = 3`), layout presets (`Standard`, `Split Analysis`, `3D Focus`), the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so panel changes are reachable by users with a saved layout and a later build's layout survives an older one being run. |
+| `layout` | Holds the dock layout's version (`kLayoutVersion = 3`), layout presets (`Standard`, `Split Analysis`, `3D Focus`) and ini keys (`layout_preset_key`, `parse_layout_preset`), the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so panel changes are reachable by users with a saved layout and a later build's layout survives an older one being run. |
 | `results_view` and `results_export` | Provide measured results, live in-flight zero-merged status and stale-scenario flags as plain values, and export the engine's CSV set after safe collection. |
 | `live_run_view` | Defines `RunRates` and `LiveRunView` shared between `RunController` and `results_view` without coupling render/view headers to controller lifetime. |
 | `attenuation_cache` | Defines `AttenuationCacheKey` (`material_index`, `energy_MeV`, `max_thickness_cm`, `show_coherent`, `data_ready`) so analytic attenuation curves recompute only when inputs or data readiness change. |
@@ -389,7 +390,9 @@ opens immediately while `AsyncDataLoader` binds nuclear data on a worker
 thread; `--autorun` waits deterministically before starting its frame
 countdown, and scripted `--frames` passes disable user config I/O and
 frame-pacing sleeps. `SceneView` renders the selected
-cylinder buffer, the track segment buffer and the heatmap slice into one
+cylinder buffer, the track segment buffer, optional 3D `ViewportGuides` (uploaded
+via opt-in `set_guides` and omitted from `drawn_track_vertices()` /
+`drawn_heatmap_vertices()` and `--camera-smoke`), and the heatmap slice into one
 framebuffer using a completed `CameraFrame`; it normalises tessellation in
 double before checked float uploads. The slice is the one transparent surface
 and is drawn last with depth writes off, which makes the pass order-independent
@@ -418,16 +421,23 @@ and there must have been a drawn picture to aim at.
 UI construction precedes scene selection and FBO rendering,
 so file commands and edits affect the picture in the same frame. The texture
 name remains stable while its storage resizes. Compiled inspection and editable
-shell controls remain separate. The Tallies panel keeps the mesh specification a
-run is compiled from; the plane, the sampled counts and the selected voxel are
-reported by the Heatmap panel that draws them. File and close guards run independently of docked panel visibility, using native
+shell controls remain separate. Under `D-009`, `Tallies` focuses on per-cell
+tallies, `Tracks` owns both track-recording configuration and track viewing, and
+`Heatmap` owns both mesh tally setup and the slice, sampled counts and selected
+voxel it draws. File and close guards run independently of docked panel visibility, using native
 `FileDialog` pickers with a compact fallback text-path modal when no desktop
 portal is active. The persistent Top Simulation Toolbar and Bottom Status Bar
 reserve viewport side-bars outside the three-zone DockSpace (Scenario Builder,
 Workspace, Run & Overlays across 9 primary docked panels), while `SettingsModal`,
-`Attenuation` and `Performance Stats` open on demand; the default dock layout
+`Attenuation Calculator` and `Performance Stats` open on demand; the default dock layout
 is rebuilt when the app core's layout rule says a saved layout predates this
-build's panel set or the user asked for a reset or preset change.
+build's panel set or the user asked for a reset or preset change, persisting
+`Preset=` beside `Version=3` in `[NseLayout][Data]`. Under `D-010`/`D-011`,
+`Run` + `Apply` collapse into one adaptive primary button beside `Stop`
+(`Cmd+.` / `Ctrl+.`), `Esc` reverts active input boxes, closes popups, or clears
+voxel selection, `Run`/`Save` block whenever any input box holds unparsed text,
+and `Results` displays 1-based cell indices (`1..N`) while CSV exports stay
+0-based. Selecting a heatmap voxel in the 3D viewport focuses the `Heatmap` tab.
 `HeatmapPanel` derives `heatmap_view` and requests the display budget before
 checking `Begin()`, so the 3D dose slice stays live even when the tab or panel
 is hidden.

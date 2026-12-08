@@ -1470,3 +1470,111 @@ TEST_CASE("controller: request_stop halts a run even when all chunks are "
   CHECK(finished.counts.histories_simulated == controller.result()->histories);
   CHECK(finished.counts.histories_merged == controller.result()->histories);
 }
+
+TEST_CASE("controller: results_stale ignores scenario name edits while "
+          "tracking physics changes",
+          "[app][controller][committed]")
+{
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 8;
+  const Scenario base = nse_test_app::cask_scenario(8);
+  REQUIRE(controller.start(base));
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+
+  Scenario renamed = base;
+  renamed.name = "Renamed Cask Scenario";
+  CHECK_FALSE(controller.results_stale(renamed));
+
+  Scenario edited_histories = renamed;
+  edited_histories.histories = 16;
+  CHECK(controller.results_stale(edited_histories));
+
+  Scenario edited_physics = renamed;
+  edited_physics.physics.photon_cascade = !base.physics.photon_cascade;
+  CHECK(controller.results_stale(edited_physics));
+
+  Scenario edited_geometry = renamed;
+  edited_geometry.shells.front().outer_radius_cm += 1.0;
+  CHECK(controller.results_stale(edited_geometry));
+}
+
+TEST_CASE("controller: resolve_primary_run_control selects adaptive action "
+          "and disable reasons",
+          "[app][controller]")
+{
+  using nse::app::PrimaryRunAction;
+  using nse::app::PrimaryRunControl;
+  using nse::app::resolve_primary_run_control;
+
+  // Idle, ready -> Run.
+  {
+    const PrimaryRunControl c = resolve_primary_run_control(
+        false, true, true, "", false, false, false, false, false);
+    CHECK(c.action == PrimaryRunAction::run);
+    CHECK(std::string(c.label) == "Run");
+    CHECK(c.enabled);
+  }
+
+  // Finished + stale -> Re-run.
+  {
+    const PrimaryRunControl c = resolve_primary_run_control(
+        false, true, true, "", false, false, false, true, true);
+    CHECK(c.action == PrimaryRunAction::rerun);
+    CHECK(std::string(c.label) == "Re-run");
+    CHECK(c.enabled);
+  }
+
+  // Busy + stale -> Restart with edits.
+  {
+    const PrimaryRunControl c = resolve_primary_run_control(
+        false, true, true, "", false, true, false, true, true);
+    CHECK(c.action == PrimaryRunAction::restart);
+    CHECK(std::string(c.label) == "Restart with edits");
+    CHECK(c.enabled);
+  }
+
+  // Busy + not stale -> disabled with "Already running."
+  {
+    const PrimaryRunControl c = resolve_primary_run_control(
+        false, true, true, "", false, true, false, false, false);
+    CHECK(c.action == PrimaryRunAction::run);
+    CHECK_FALSE(c.enabled);
+    CHECK(c.tooltip == "Already running.");
+  }
+
+  // Apply pending -> disabled.
+  {
+    const PrimaryRunControl c = resolve_primary_run_control(
+        false, true, true, "", false, true, true, true, true);
+    CHECK_FALSE(c.enabled);
+    CHECK(c.tooltip == "Restart already pending.");
+  }
+
+  // Invalid numeric input -> disabled even when runnable == true.
+  {
+    const PrimaryRunControl c = resolve_primary_run_control(
+        false, true, true, "", true, false, false, true, true);
+    CHECK_FALSE(c.enabled);
+    CHECK(c.tooltip == "Fix invalid numeric input before running.");
+  }
+
+  // Data loading / validation / footprint refusals.
+  {
+    const PrimaryRunControl loading = resolve_primary_run_control(
+        true, true, true, "", false, false, false, false, false);
+    CHECK_FALSE(loading.enabled);
+    CHECK(loading.tooltip == "Waiting for nuclear data to finish loading.");
+
+    const PrimaryRunControl invalid = resolve_primary_run_control(
+        false, false, true, "", false, false, false, false, false);
+    CHECK_FALSE(invalid.enabled);
+    CHECK(invalid.tooltip == "Fix validation issues before running.");
+
+    const PrimaryRunControl over = resolve_primary_run_control(
+        false, true, false, "Estimated footprint 8 GiB exceeds 4 GiB.", false,
+        false, false, false, false);
+    CHECK_FALSE(over.enabled);
+    CHECK(over.tooltip == "Estimated footprint 8 GiB exceeds 4 GiB.");
+  }
+}

@@ -128,4 +128,18 @@ FileDialog::pick_export_folder(const std::filesystem::path &default_dir) const
   return finish_dialog(result, out_path);
 }
 
+DialogResult
+FileDialog::pick_recent_file(const std::filesystem::path &default_dir,
+                             const std::string &default_name) const
+{
+  if(!available_)
+    return unavailable_result(init_error_);
+  const std::string dir_utf8 = utf8_arg(default_dir);
+  nfdu8char_t *out_path = nullptr;
+  const nfdresult_t result = NFD_SaveDialogU8(
+      &out_path, nullptr, 0, dir_utf8.empty() ? nullptr : dir_utf8.c_str(),
+      default_name.empty() ? nullptr : default_name.c_str());
+  return finish_dialog(result, out_path);
+}
+
 } // namespace nse::app

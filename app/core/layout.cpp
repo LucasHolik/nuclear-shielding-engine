@@ -19,6 +19,29 @@ const char *layout_preset_name(LayoutPreset preset) noexcept
   return "Unknown";
 }
 
+const char *layout_preset_key(LayoutPreset preset) noexcept
+{
+  switch(preset)
+  {
+  case LayoutPreset::standard:
+    return "standard";
+  case LayoutPreset::split_analysis:
+    return "split_analysis";
+  case LayoutPreset::focus_3d:
+    return "focus_3d";
+  }
+  return "standard";
+}
+
+LayoutPreset parse_layout_preset(std::string_view text) noexcept
+{
+  if(text == "split_analysis")
+    return LayoutPreset::split_analysis;
+  if(text == "focus_3d")
+    return LayoutPreset::focus_3d;
+  return LayoutPreset::standard;
+}
+
 LayoutDecision layout_decision(bool dock_root_empty, int stored_version,
                                bool forced)
 {

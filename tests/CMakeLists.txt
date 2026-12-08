@@ -81,6 +81,7 @@ add_executable(nse_tests
   app/test_attenuation_cache.cpp
   app/test_camera.cpp
   app/test_data_loader.cpp
+  app/test_viewport_guides.cpp
   app/test_viewport_input.cpp
   app/test_edit_model.cpp
   app/test_file_model.cpp
@@ -896,7 +897,12 @@ endif()
 # GUI Overhaul Part 6 adds 3 unconditional cases (2 in test_results_view.cpp,
 # 1 in test_attenuation_cache.cpp) for 832.
 # GUI Stop immediate abort fix adds 1 case in test_run_controller.cpp for 833.
-set(NSE_CATCH_CASE_FLOOR 833)
+# GUI UX Polish Part 1 adds 9 cases (5 in test_edit_model.cpp, 1 in
+# test_heatmap_buffer.cpp, 3 in test_viewport_guides.cpp) for 842.
+# GUI UX Polish Part 3 adds 4 cases (2 in test_run_controller.cpp, 1 in
+# test_file_model.cpp, 1 in test_results_view.cpp) for 846.
+# GUI UX Polish Part 4 adds 2 cases in test_camera.cpp for 848.
+set(NSE_CATCH_CASE_FLOOR 848)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace nse::app
 {
@@ -38,6 +39,7 @@ struct ViewportInput
   // position, and `viewport_ray` has taken one since G6b with no caller to
   // give it one.
   double cursor_x = 0, cursor_y = 0;
+  std::optional<CameraPreset> preset;
 };
 struct ViewportRequest
 {
@@ -96,6 +98,7 @@ public:
 private:
   PresentationId id_;
   SceneBounds bounds_;
+  CameraPreset preset_ = CameraPreset::iso;
   bool initial_ = true, fit_ = true, pending_reset_ = true;
   int button_ = -1;
   bool pan_ = false;

@@ -267,8 +267,8 @@ void fill_selected_voxel(MeshVoxelSnapshot &into, const tally::MeshTally &mesh,
     // throws for a mode-A tally by design, and it is never called on one. What
     // a panel gets instead is the same sentence's content as DATA.
     into.spectrum_note =
-        "this is a response-weighted (mode A) mesh: one number per voxel and "
-        "no spectrum. A scenario built with energy edges (mode B) carries one.";
+        "Response weighted mesh: one value per voxel and no spectrum. An "
+        "Energy binned mesh (with energy edges) carries one.";
     return;
   }
 

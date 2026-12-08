@@ -5173,6 +5173,84 @@ PANEL OVERHAUL, CURVE CACHING, AND TRACK VISIBILITY (`app/core/`, `app/src/`)
     (from `ViewportPanel` or `TracksPanel`) controls drawing via
     `SceneView::set_track_visible` without rebuilding or re-uploading track
     vertex buffers.
+    `app/core/` and `app/src/` UX contracts.
   - Status: `handled` (covered by `tests/app/test_attenuation_cache.cpp`,
     `tests/app/test_results_view.cpp`, `tests/app/viewport_panel_checks.cpp`,
     and `app-smoke`).
+
+
+GUI UX POLISH, INPUT SAFETY, AND 3D GUIDES (`app/core/`, `app/src/`)
+--------------------------------------------------------------------
+
+* E-008: `read_double()` float-syntax classification, `NumberBox` focus/Esc
+  behaviour, and split-truth blocking (2026-12-07).
+  - Situation: Non-numeric strings containing digits (`"abc1"`, `"--5"`,
+    `"+-1"`, `"1e1e1"`) previously hit `"is larger than a double can hold."`
+    because `looks_numeric` only checked `find_first_of("0123456789")`. During
+    interactive typing (`"-"`, `"1e"`, empty), inserting wrapped error text
+    beneath a focused input shifted form rows on every keystroke, while unparsed
+    red inputs left `Run` and `Save` operating on stale model fields.
+  - Expected behaviour: `read_double()` checks `is_decimal_float_syntax()` so
+    only genuine overflow/underflow syntax reports `"is larger than a double can
+    hold."`, while malformed syntax reports `"is not a number."` (preserving
+    `E-003` subnormals). While a numeric box is active, errors highlight the
+    frame border and appear in a tooltip rather than growing form height, `Esc`
+    reverts the active box to the model value, `string_box` supports arbitrary
+    lengths via `StringBox` (trimming whitespace only on blur/Enter), and
+    `any_box_error` across toolbar and panels blocks `Run`/`Re-run`/`Restart`
+    and `Save`/`Save As` until resolved.
+  - Status: `handled` (covered by `tests/app/test_edit_model.cpp`).
+
+* E-009: Scenario metadata staleness exemption and `PhysicsPanel` /
+  `AttenuationPanel` state consistency (2026-12-07).
+  - Situation: Renaming `scenario.name` previously marked physics tallies
+    stale (`results_stale()`), disabling `Multiple scattering` left
+    `exact_boundaries = true` / `mu_cut >= 0` in a hidden validation deadlock,
+    and toggling coherent scattering in `AttenuationPanel` updated transmission
+    curves without updating numeric readouts or clearing stale `mu vs energy`
+    caches across material changes.
+  - Expected behaviour: `RunController::results_stale()` ignores
+    `scenario.name` when comparing against `compiled_scenario_` while tracking
+    all physics, geometry, source, tally, track, VR, history, and seed edits.
+    Disabling `Multiple scattering` clears `exact_boundaries = false` and
+    `mu_cut = -1.0` (and switching to `Highland` clears `Mixed elastic split`).
+    `AttenuationPanel` clears both coherent/non-coherent `mu vs energy` curves
+    on material or data changes and respects coherent selection in both numeric
+    readouts and plots.
+  - Status: `handled` (covered by `tests/app/test_run_controller.cpp`).
+
+* E-010: Persisted `LayoutPreset`, 1-based UI cell numbering, and `Cmd+.` vs
+  `Esc` separation (2026-12-07).
+  - Situation: Switching `View -> Layout Preset` was lost across restarts,
+    `Results` showed 0-based cell indices (`0..N-1`) beside `Geometry`'s
+    1-based rows (`1..N`), and bare `Esc` could accidentally abort an active
+    simulation.
+  - Expected behaviour: `[NseLayout][Data]` persists `Preset=<key>` alongside
+    `Version=3` (`kLayoutVersion == 3` unchanged, falling back to `standard` on
+    unknown input). `ResultsPanel` displays 1-based cell numbers (`1..N`) in
+    the UI while `results_export.cpp` / `sim::report` CSV `cell` columns stay
+    0-based and byte-identical to `nse_cli`. Simulation Stop uses
+    `Cmd+.` / `Ctrl+.` (`D-011`), while `Esc` reverts active inputs, closes
+    popups, or clears the selected mesh voxel.
+  - Status: `handled` (covered by `tests/app/test_heatmap_buffer.cpp` and
+    `tests/app/test_results_export.cpp`).
+
+* E-011: Opt-in 3D `ViewportGuides`, `CameraPreset` persistence, and
+  `CameraSmoke` pixel neutrality (2026-12-07).
+  - Situation: `SceneView` renders selected-voxel outlines, source marker /
+    pencil-beam direction arrow, mesh bounds wireframe, and XYZ axes triad from
+    `ViewportGuides`, while `--camera-smoke` asserts exact lit pixel regions
+    and `--require-drawn` checks `drawn_track_vertices()` /
+    `drawn_heatmap_vertices()`. Meanwhile `ViewportState` refits `Camera` on
+    `fit_` frames and could overwrite a chosen `CameraPreset`.
+  - Expected behaviour: `build_viewport_guides()` drops unrepresentable or
+    invalid segments cleanly without failing; `SceneView::set_guides()` defaults
+    empty, skips unchanged re-uploads, excludes guide draws from
+    `drawn_track_vertices()` / `drawn_heatmap_vertices()`, and restores all GL
+    state before ImGui draws. `main()` passes empty `ViewportGuides{}` whenever
+    `--camera-smoke` is active so pixel checks are unaffected. `ViewportState`
+    retains the active `CameraPreset` (`Iso`, `XY`, `XZ`, `YZ`) across startup
+    and resizes until orbit/pan/zoom or `Reset view`.
+  - Status: `handled` (covered by `tests/app/test_viewport_guides.cpp`,
+    `tests/app/test_camera.cpp`, `tests/app/viewport_panel_checks.cpp`, and
+    `app-smoke`).

@@ -68,6 +68,7 @@ ResolvedViewport ViewportState::resolve(Camera &camera, PresentationId id,
     bounds_ = bounds;
     initial_ = false;
     fit_ = pending_reset_ = true;
+    preset_ = CameraPreset::iso;
     button_ = -1;
     moved_ = false;
   }
@@ -78,10 +79,16 @@ ResolvedViewport ViewportState::resolve(Camera &camera, PresentationId id,
     return out;
   }
   const double aspect = request.rect.width / request.rect.height;
-  const bool reset = in.reset || changed || pending_reset_;
+  const bool reset_iso = in.reset || changed || pending_reset_;
+  const bool apply_preset = !reset_iso && in.preset.has_value();
+  if(reset_iso)
+    preset_ = CameraPreset::iso;
+  else if(apply_preset)
+    preset_ = *in.preset;
+  const bool reset = reset_iso || apply_preset;
   if(reset || fit_)
   {
-    if(!camera.reset(bounds, aspect))
+    if(!camera.apply_preset(preset_, bounds, aspect))
     {
       button_ = -1;
       return out;

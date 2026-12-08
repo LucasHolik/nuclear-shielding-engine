@@ -927,3 +927,222 @@ TEST_CASE("edit model: section_problems routes every validate error to its "
             "neutrons on or change the source species.") ==
         ScenarioSection::source);
 }
+
+TEST_CASE("edit model: read_double separates invalid syntax from overflow",
+          "[app][edit]")
+{
+  double value = 12.5;
+  for(const char *bad :
+      {"abc1", "--5", "+-1", "1e1e1", ".e1", "+", "-", ".", "1e+"})
+  {
+    const NumberRead read = nse::app::read_double(bad, value);
+    INFO("input: " << bad << " message: " << read.message);
+    CHECK_FALSE(read.ok);
+    CHECK(read.message == "is not a number.");
+    CHECK(value == 12.5);
+  }
+
+  for(const char *overflow : {"1e999", "-1e999", "+1e999", "1.5e999", ".5e999"})
+  {
+    const NumberRead read = nse::app::read_double(overflow, value);
+    INFO("input: " << overflow << " message: " << read.message);
+    CHECK_FALSE(read.ok);
+    CHECK(read.message == "is larger than a double can hold.");
+    CHECK(value == 12.5);
+  }
+}
+
+TEST_CASE("edit model: BoxScope tracks errors and erases prefixes",
+          "[app][edit]")
+{
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(8));
+  NumberBoxes boxes;
+  const nse::app::BoxScope scope(boxes, model);
+
+  CHECK_FALSE(scope.any_error());
+  scope.box("shell_0_r").set("10");
+  scope.box("shell_1_r").set("20");
+  scope.box("source_x").set("0");
+  CHECK_FALSE(scope.any_error());
+
+  scope.box("shell_1_r").message = "radius is not a number.";
+  CHECK(scope.any_error());
+
+  scope.erase_prefix("shell_");
+  CHECK_FALSE(scope.any_error());
+  CHECK(scope.box("source_x").view() == "0");
+  CHECK(scope.box("shell_0_r").view().empty());
+
+  scope.box("source_x").message = "source x is empty.";
+  CHECK(scope.any_error());
+  scope.clear();
+  CHECK_FALSE(scope.any_error());
+}
+
+TEST_CASE("edit model: mesh, tracks, and cell tally problem filters",
+          "[app][edit][committed]")
+{
+  Scenario bad = nse_test_app::cask_scenario(8);
+  bad.tallies.photon.enabled = true;
+  bad.tallies.photon.edges_MeV = {1.0};
+  bad.tallies.mesh.enabled = true;
+  bad.tallies.mesh.nx = 0;
+  bad.tracks.caps.max_histories = 0;
+
+  EditModel model(nse_test_app::repo_data_handle(), bad);
+  const auto all_tallies =
+      model.section_problems(nse::app::ScenarioSection::tallies);
+  const auto mesh = model.mesh_problems();
+  const auto tracks = model.tracks_problems();
+  const auto cell = model.cell_tally_problems();
+
+  REQUIRE_FALSE(mesh.empty());
+  REQUIRE_FALSE(tracks.empty());
+  REQUIRE_FALSE(cell.empty());
+  for(const std::string &p : mesh)
+    CHECK(p.starts_with("mesh tally:"));
+  for(const std::string &p : tracks)
+    CHECK(p.starts_with("track recorder:"));
+  for(const std::string &p : cell)
+  {
+    CHECK_FALSE(p.starts_with("mesh tally:"));
+    CHECK_FALSE(p.starts_with("track recorder:"));
+    CHECK(nse::app::problem_section(p) == nse::app::ScenarioSection::tallies);
+  }
+  CHECK(mesh.size() + tracks.size() + cell.size() == all_tallies.size());
+}
+
+TEST_CASE("edit model: shell thickness and insert_shell_after helpers",
+          "[app][edit][committed]")
+{
+  Scenario empty;
+  CHECK(nse::app::shell_radial_thickness_cm(empty, 0) == 0.0);
+  CHECK(nse::app::shell_axial_thickness_cm(empty, 0) == 0.0);
+  nse::app::insert_shell_after(empty, 0);
+  REQUIRE(empty.shells.size() == 1);
+  CHECK(empty.shells[0].outer_radius_cm > 0.0);
+  CHECK(empty.shells[0].half_height_cm > 0.0);
+
+  Scenario s;
+  nse::sim::ShellSpec s0;
+  s0.label = "inner";
+  s0.material.preset = "Water";
+  s0.outer_radius_cm = 10.0;
+  s0.half_height_cm = 20.0;
+  s0.importance = 2.0;
+  nse::sim::ShellSpec s1;
+  s1.label = "outer";
+  s1.material.preset = "Lead";
+  s1.outer_radius_cm = 30.0;
+  s1.half_height_cm = 50.0;
+  s1.importance = 4.0;
+  s.name = "test";
+  s.histories = 10;
+  s.shells = {s0, s1};
+
+  CHECK(nse::app::shell_radial_thickness_cm(s, 0) == 10.0);
+  CHECK(nse::app::shell_axial_thickness_cm(s, 0) == 20.0);
+  CHECK(nse::app::shell_radial_thickness_cm(s, 1) == 20.0);
+  CHECK(nse::app::shell_axial_thickness_cm(s, 1) == 30.0);
+  CHECK(nse::app::shell_radial_thickness_cm(s, 2) == 0.0);
+  CHECK(nse::app::shell_axial_thickness_cm(s, 2) == 0.0);
+
+  nse::app::insert_shell_after(s, 0);
+  REQUIRE(s.shells.size() == 3);
+  CHECK(s.shells[1].outer_radius_cm == 20.0);
+  CHECK(s.shells[1].half_height_cm == 35.0);
+  CHECK(s.shells[1].material == s0.material);
+  CHECK(s.shells[1].importance == 2.0);
+  CHECK(s.shells[1].label == "shell 3");
+  CHECK(nse::app::shell_radial_thickness_cm(s, 1) == 10.0);
+  CHECK(nse::app::shell_radial_thickness_cm(s, 2) == 10.0);
+  CHECK(nse::sim::validate(s, *nse_test_app::repo_data_handle()).empty());
+
+  nse::app::insert_shell_after(s, 99);
+  REQUIRE(s.shells.size() == 4);
+  CHECK(s.shells[3].outer_radius_cm == 40.0);
+  CHECK(s.shells[3].half_height_cm == 60.0);
+}
+
+TEST_CASE("edit model: mesh fit, energy edges, and dose table helpers",
+          "[app][edit]")
+{
+  Scenario empty;
+  empty.tallies.mesh.lo_cm = {-2.0, -2.0, -2.0};
+  empty.tallies.mesh.hi_cm = {2.0, 2.0, 2.0};
+  CHECK_FALSE(nse::app::fit_mesh_to_geometry(empty));
+  CHECK(empty.tallies.mesh.lo_cm.x == -2.0);
+  CHECK(empty.tallies.mesh.hi_cm.x == 2.0);
+
+  Scenario invalid = empty;
+  invalid.shells.push_back({"bad", {"Water", {}}, 0.0, 5.0, 1.0});
+  CHECK_FALSE(nse::app::fit_mesh_to_geometry(invalid));
+  CHECK(invalid.tallies.mesh.lo_cm.x == -2.0);
+
+  invalid.shells.front().outer_radius_cm =
+      std::numeric_limits<double>::quiet_NaN();
+  CHECK_FALSE(nse::app::fit_mesh_to_geometry(invalid));
+  CHECK(invalid.tallies.mesh.hi_cm.z == 2.0);
+
+  Scenario valid;
+  valid.shells.push_back({"inner", {"Water", {}}, 12.0, 15.0, 1.0});
+  valid.shells.push_back({"outer", {"Lead", {}}, 25.0, 40.0, 2.0});
+  REQUIRE(nse::app::fit_mesh_to_geometry(valid));
+  CHECK(valid.tallies.mesh.lo_cm == nse::core::Vec3{-25.0, -25.0, -40.0});
+  CHECK(valid.tallies.mesh.hi_cm == nse::core::Vec3{25.0, 25.0, 40.0});
+
+  // Energy edge generation: rejections
+  CHECK(nse::app::generate_energy_edges(0.0, 1.0, 4, true).empty());
+  CHECK(nse::app::generate_energy_edges(-1.0, 1.0, 4, false).empty());
+  CHECK(nse::app::generate_energy_edges(2.0, 1.0, 4, false).empty());
+  CHECK(nse::app::generate_energy_edges(1.0, 1.0, 4, false).empty());
+  CHECK(nse::app::generate_energy_edges(1.0, 2.0, 0, false).empty());
+  CHECK(nse::app::generate_energy_edges(1.0, 2.0, 4097, true).empty());
+  CHECK(nse::app::generate_energy_edges(std::numeric_limits<double>::infinity(),
+                                        2.0, 4, false)
+            .empty());
+  CHECK(nse::app::generate_energy_edges(
+            1.0, std::numeric_limits<double>::quiet_NaN(), 4, true)
+            .empty());
+  const double tiny_hi = std::nextafter(1.0, 2.0);
+  CHECK(nse::app::generate_energy_edges(1.0, tiny_hi, 2, false).empty());
+
+  const auto lin = nse::app::generate_energy_edges(0.5, 4.5, 4, false);
+  REQUIRE(lin.size() == 5);
+  CHECK(lin.front() == 0.5);
+  CHECK(lin.back() == 4.5);
+  for(std::size_t i = 1; i < lin.size(); ++i)
+    CHECK(lin[i] > lin[i - 1]);
+
+  const auto loge = nse::app::generate_energy_edges(0.01, 100.0, 4, true);
+  REQUIRE(loge.size() == 5);
+  CHECK(loge.front() == 0.01);
+  CHECK(loge.back() == 100.0);
+  CHECK(std::abs(loge[2] - 1.0) < 1e-12);
+  for(std::size_t i = 1; i < loge.size(); ++i)
+    CHECK(loge[i] > loge[i - 1]);
+
+  // Dose table metadata helpers
+  const auto photon_range = nse::app::dose_table_energy_range("icru95_photon");
+  REQUIRE(photon_range.has_value());
+  CHECK(photon_range->first < photon_range->second);
+  const auto neutron_range =
+      nse::app::dose_table_energy_range("icrp74_neutron");
+  REQUIRE(neutron_range.has_value());
+  CHECK(neutron_range->first < neutron_range->second);
+  CHECK_FALSE(nse::app::dose_table_energy_range("").has_value());
+  CHECK_FALSE(nse::app::dose_table_energy_range("unknown").has_value());
+
+  using PT = nse::transport::ParticleType;
+  CHECK(nse::app::dose_table_matches_species("", PT::photon));
+  CHECK(nse::app::dose_table_matches_species("", PT::neutron));
+  CHECK(nse::app::dose_table_matches_species("", PT::electron));
+  CHECK(nse::app::dose_table_matches_species("icru95_photon", PT::photon));
+  CHECK_FALSE(
+      nse::app::dose_table_matches_species("icru95_photon", PT::neutron));
+  CHECK(nse::app::dose_table_matches_species("icrp74_neutron", PT::neutron));
+  CHECK_FALSE(
+      nse::app::dose_table_matches_species("icrp74_neutron", PT::photon));
+  CHECK_FALSE(nse::app::dose_table_matches_species("unknown", PT::photon));
+}

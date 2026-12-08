@@ -3,6 +3,7 @@
 #include "budget.hpp"
 #include "file_model.hpp"
 #include "run_controller.hpp"
+#include "ui/edit_widgets.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -77,12 +78,12 @@ bool SettingsModal::validate_and_build(AppSettings &out)
   const NumberRead budget_read = read_u64(budget_box_.view(), mib);
   if(!budget_read.ok)
   {
-    budget_box_.message = "Memory budget " + budget_read.message;
+    budget_box_.message = budget_read.message;
     return false;
   }
   if(mib == 0)
   {
-    budget_box_.message = "Memory budget must be at least 1 MiB.";
+    budget_box_.message = "must be at least 1.";
     return false;
   }
   budget_box_.message.clear();
@@ -91,7 +92,7 @@ bool SettingsModal::validate_and_build(AppSettings &out)
   const NumberRead fps_read = read_unsigned(max_fps_box_.view(), fps);
   if(!fps_read.ok)
   {
-    max_fps_box_.message = "Max FPS " + fps_read.message;
+    max_fps_box_.message = fps_read.message;
     return false;
   }
   max_fps_box_.message.clear();
@@ -147,7 +148,8 @@ void SettingsModal::draw(AppSettings &settings,
                          const std::filesystem::path &settings_file,
                          const std::filesystem::path &default_recent_file,
                          int monitor_refresh_hz, bool scripted,
-                         RunController &controller, FileModel &files)
+                         RunController &controller, FileModel &files,
+                         const FileDialog &file_dialog, const UiFonts &fonts)
 {
   if(open_requested_)
   {
@@ -160,32 +162,19 @@ void SettingsModal::draw(AppSettings &settings,
                              ImGuiWindowFlags_AlwaysAutoResize))
     return;
 
+  const bool had_active_item = ImGui::IsAnyItemActive();
   const ThemeColors &c = theme_colors();
-  const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
+  const float scale = ui_scale();
   const EffectiveSettings effective =
       resolve_effective_settings(settings, default_recent_file);
 
   ImGui::SeparatorText("Memory & Files");
 
   ImGui::TextUnformatted("Memory budget (MiB)");
-  ImGui::SetNextItemWidth(220.0f * scale);
-  if(ImGui::InputText("##settings_budget_mib", budget_box_.text.data(),
-                      budget_box_.text.size()))
-  {
-    std::uint64_t mib = 0;
-    const NumberRead read = read_u64(budget_box_.view(), mib);
-    if(!read.ok)
-      budget_box_.message = "Memory budget " + read.message;
-    else if(mib == 0)
-      budget_box_.message = "Memory budget must be at least 1 MiB.";
-    else
-    {
-      draft_.memory_budget_mib = mib;
-      budget_box_.message.clear();
-    }
-  }
-  if(!budget_box_.message.empty())
-    ImGui::TextColored(c.error_red, "%s", budget_box_.message.c_str());
+  u64_box(budget_box_, "##settings_budget_mib", draft_.memory_budget_mib,
+          fonts.mono, "Memory budget",
+          "Maximum estimated memory footprint permitted for a run (MiB).",
+          false, 220.0f * scale, 1);
   if(effective.memory_budget_overridden)
   {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f * scale);
@@ -200,7 +189,15 @@ void SettingsModal::draw(AppSettings &settings,
   const std::string default_recent_text = path_text(default_recent_file);
   const char *hint = default_recent_text.empty() ? "platform default"
                                                  : default_recent_text.c_str();
-  ImGui::SetNextItemWidth(440.0f * scale);
+  const bool recent_error = !recent_override_error_.empty();
+  if(recent_error)
+  {
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.36f, 0.14f, 0.14f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, c.error_red);
+  }
+  const float recent_w =
+      file_dialog.available() ? 350.0f * scale : 440.0f * scale;
+  ImGui::SetNextItemWidth(recent_w);
   if(ImGui::InputTextWithHint("##settings_recent_override", hint,
                               recent_override_buf_.data(),
                               recent_override_buf_.size()))
@@ -209,7 +206,29 @@ void SettingsModal::draw(AppSettings &settings,
                              draft_.recent_file_override,
                              recent_override_error_);
   }
-  if(!recent_override_error_.empty())
+  if(recent_error)
+    ImGui::PopStyleColor(2);
+  if(file_dialog.available())
+  {
+    ImGui::SameLine();
+    if(ImGui::Button("Browse...##settings_recent"))
+    {
+      const std::filesystem::path current =
+          path_from_text(recent_override_buf_.data());
+      const std::filesystem::path seed =
+          current.empty() ? default_recent_file : current;
+      const DialogResult picked = file_dialog.pick_recent_file(
+          seed.parent_path(), path_text(seed.filename()));
+      if(picked.chosen)
+      {
+        copy_to_buf(path_text(picked.path), recent_override_buf_);
+        validate_recent_override(recent_override_buf_.data(),
+                                 draft_.recent_file_override,
+                                 recent_override_error_);
+      }
+    }
+  }
+  if(recent_error)
     ImGui::TextColored(c.error_red, "%s", recent_override_error_.c_str());
   if(effective.recent_file_overridden)
   {
@@ -231,22 +250,9 @@ void SettingsModal::draw(AppSettings &settings,
 
   ImGui::Spacing();
   ImGui::TextUnformatted("Max FPS (0 = follow current monitor refresh rate)");
-  ImGui::SetNextItemWidth(160.0f * scale);
-  if(ImGui::InputText("##settings_max_fps", max_fps_box_.text.data(),
-                      max_fps_box_.text.size()))
-  {
-    unsigned fps = 0;
-    const NumberRead read = read_unsigned(max_fps_box_.view(), fps);
-    if(!read.ok)
-      max_fps_box_.message = "Max FPS " + read.message;
-    else
-    {
-      draft_.max_fps = fps;
-      max_fps_box_.message.clear();
-    }
-  }
-  if(!max_fps_box_.message.empty())
-    ImGui::TextColored(c.error_red, "%s", max_fps_box_.message.c_str());
+  unsigned_box(max_fps_box_, "##settings_max_fps", draft_.max_fps, fonts.mono,
+               "Max FPS", "Maximum interactive frame rate (0 = monitor rate).",
+               false, 160.0f * scale);
 
   ImGui::Checkbox("Reduce frame rate when idle", &draft_.idle_throttling);
 
@@ -265,12 +271,6 @@ void SettingsModal::draw(AppSettings &settings,
                      max_fps_box_.message.empty() &&
                      recent_override_error_.empty();
   ImGui::BeginDisabled(!valid);
-  if(ImGui::Button("Apply"))
-  {
-    commit_changes(settings, settings_file, default_recent_file, scripted,
-                   controller, files);
-  }
-  ImGui::SameLine();
   if(ImGui::Button("Save"))
   {
     if(commit_changes(settings, settings_file, default_recent_file, scripted,
@@ -288,7 +288,7 @@ void SettingsModal::draw(AppSettings &settings,
   {
     seed_from(AppSettings{});
     status_ok_ = true;
-    status_message_ = "Defaults loaded (click Apply or Save to keep).";
+    status_message_ = "Defaults loaded (click Save to keep).";
   }
 
   if(!status_message_.empty())
@@ -297,6 +297,12 @@ void SettingsModal::draw(AppSettings &settings,
     ImGui::TextColored(status_ok_ ? c.ok_green : c.error_red, "%s",
                        status_message_.c_str());
     ImGui::PopTextWrapPos();
+  }
+
+  if(!modal_open || (!had_active_item && !ImGui::IsAnyItemActive() &&
+                     ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+  {
+    ImGui::CloseCurrentPopup();
   }
 
   ImGui::EndPopup();

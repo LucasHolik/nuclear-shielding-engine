@@ -8,8 +8,7 @@
 namespace nse::app
 {
 bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits,
-                         bool *p_open, bool *preview, bool *show_tracks,
-                         bool *show_heatmap)
+                         bool *p_open, ViewportOverlayControls *controls)
 {
   request_ = {};
   draw_list_ = nullptr;
@@ -21,29 +20,111 @@ bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits,
     // Single-row compact top bar (kept <= 30 px total height so headless
     // viewport click/focus checks remain inside the scene region).
     request_.input.reset = ImGui::Button("Reset view");
-    if(preview != nullptr)
+    ImGui::SameLine();
+    if(ImGui::Button("View"))
+      ImGui::OpenPopup("##viewport_presets");
+    ImGui::SetItemTooltip("Switch camera to a standard view preset.");
+    if(ImGui::BeginPopup("##viewport_presets"))
+    {
+      auto preset_item = [&](const char *label, const char *tip,
+                             CameraPreset preset) {
+        if(ImGui::MenuItem(label) && controls != nullptr &&
+           controls->preset_request != nullptr)
+        {
+          *controls->preset_request = preset;
+        }
+        ImGui::SetItemTooltip("%s", tip);
+      };
+      preset_item("Iso", "Isometric 3D view", CameraPreset::iso);
+      preset_item("XY", "Top-down onto XY plane (+X right, +Y up)",
+                  CameraPreset::xy);
+      preset_item("XZ", "Front view onto XZ plane (+X right, +Z up)",
+                  CameraPreset::xz);
+      preset_item("YZ", "Side view onto YZ plane (+Y right, +Z up)",
+                  CameraPreset::yz);
+      ImGui::EndPopup();
+    }
+
+    const bool preview_active = controls != nullptr &&
+                                controls->preview != nullptr &&
+                                *controls->preview;
+    if(controls != nullptr && controls->preview != nullptr)
     {
       ImGui::SameLine();
-      ImGui::Checkbox("Preview", preview);
+      ImGui::Checkbox("Preview", controls->preview);
       ImGui::SetItemTooltip("Preview working geometry edits immediately (hides "
                             "result overlays).");
     }
-    if(show_tracks != nullptr)
+    if(controls != nullptr && controls->show_tracks != nullptr)
     {
+      const bool tracks_available = !preview_active && controls->has_tracks;
       ImGui::SameLine();
-      ImGui::Checkbox("Tracks", show_tracks);
-      ImGui::SetItemTooltip("Show or hide recorded particle tracks.");
+      ImGui::BeginDisabled(!tracks_available);
+      ImGui::Checkbox("Tracks", controls->show_tracks);
+      ImGui::EndDisabled();
+      if(preview_active)
+      {
+        ImGui::SetItemTooltip(
+            "Track overlay is hidden while Working Preview is active.");
+      }
+      else if(!controls->has_tracks)
+      {
+        ImGui::SetItemTooltip(
+            "No tracks in the active compiled run (enable track recording in "
+            "the Tracks panel and run).");
+      }
+      else
+      {
+        ImGui::SetItemTooltip("Show or hide recorded particle tracks.");
+      }
     }
-    if(show_heatmap != nullptr)
+    if(controls != nullptr && controls->show_heatmap != nullptr)
     {
+      const bool heatmap_available = !preview_active && controls->has_mesh;
       ImGui::SameLine();
-      ImGui::Checkbox("Heatmap", show_heatmap);
-      ImGui::SetItemTooltip("Show or hide the mesh tally slice overlay.");
+      ImGui::BeginDisabled(!heatmap_available);
+      ImGui::Checkbox("Heatmap", controls->show_heatmap);
+      ImGui::EndDisabled();
+      if(preview_active)
+      {
+        ImGui::SetItemTooltip(
+            "Heatmap overlay is hidden while Working Preview is active.");
+      }
+      else if(!controls->has_mesh)
+      {
+        ImGui::SetItemTooltip(
+            "No mesh tally in the active compiled run (enable mesh tally in "
+            "the Heatmap panel and run).");
+      }
+      else
+      {
+        ImGui::SetItemTooltip("Show or hide the mesh tally slice overlay.");
+      }
     }
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
     ImGui::SetItemTooltip("Left-drag: orbit | Right / middle / Shift-drag: pan "
                           "| Wheel: zoom | Click: select mesh voxel");
+    if(preview_active)
+    {
+      ImGui::SameLine();
+      const ImGuiStyle &style = ImGui::GetStyle();
+      const char *badge = "Working Preview";
+      const ImVec2 text_size = ImGui::CalcTextSize(badge);
+      const float pad_x = style.FramePadding.x;
+      const float pill_w = text_size.x + pad_x * 2.0f;
+      const float pill_h = ImGui::GetFrameHeight();
+      const ImVec2 p0 = ImGui::GetCursorScreenPos();
+      const ImVec2 p1(p0.x + pill_w, p0.y + pill_h);
+      ImGui::Dummy(ImVec2(pill_w, pill_h));
+      ImDrawList *dl = ImGui::GetWindowDrawList();
+      dl->AddRectFilled(p0, p1, IM_COL32(95, 68, 20, 210), style.FrameRounding);
+      dl->AddRect(p0, p1, IM_COL32(230, 175, 70, 220), style.FrameRounding);
+      dl->AddText(ImVec2(p0.x + pad_x, p0.y + (pill_h - text_size.y) * 0.5f),
+                  IM_COL32(250, 215, 130, 255), badge);
+      ImGui::SetItemTooltip("Showing live working geometry edits; compiled run "
+                            "overlays are hidden.");
+    }
 
     const auto avail = ImGui::GetContentRegionAvail();
     const auto &io = ImGui::GetIO();

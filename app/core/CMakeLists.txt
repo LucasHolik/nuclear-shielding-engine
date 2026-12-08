@@ -126,6 +126,7 @@ add_library(nse_app_core STATIC
   snapshot_publisher.cpp
   storage_cask.cpp
   track_view.cpp
+  viewport_guides.cpp
   viewport_input.cpp
 )
 

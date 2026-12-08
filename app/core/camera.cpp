@@ -139,6 +139,12 @@ std::optional<std::array<float, 3>> render_position(core::Vec3 cm,
 
 bool Camera::reset(const SceneBounds &bounds, double aspect)
 {
+  return apply_preset(CameraPreset::iso, bounds, aspect);
+}
+
+bool Camera::apply_preset(CameraPreset preset, const SceneBounds &bounds,
+                          double aspect)
+{
   const auto map = render_mapping(bounds);
   if(!map || !std::isfinite(aspect) || aspect <= 0.0)
     return false;
@@ -150,7 +156,26 @@ bool Camera::reset(const SceneBounds &bounds, double aspect)
   if(!std::isfinite(distance) || distance <= 0.0 || !std::isfinite(maximum) ||
      map->scale * min_zoom <= 0.0)
     return false;
-  const CameraPose candidate{map->origin, distance, -pi / 3.0, 0.45};
+  double yaw = -pi / 3.0;
+  double pitch = 0.45;
+  switch(preset)
+  {
+  case CameraPreset::iso:
+    break;
+  case CameraPreset::xy:
+    yaw = -pi / 2.0;
+    pitch = pitch_limit;
+    break;
+  case CameraPreset::xz:
+    yaw = -pi / 2.0;
+    pitch = 0.0;
+    break;
+  case CameraPreset::yz:
+    yaw = 0.0;
+    pitch = 0.0;
+    break;
+  }
+  const CameraPose candidate{map->origin, distance, yaw, pitch};
   Camera next = *this;
   next.pose_ = candidate;
   next.home_ = *map;

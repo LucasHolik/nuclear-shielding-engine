@@ -9,7 +9,9 @@
 // `AppSettings`, `RunController` memory budget, and `FileModel` recent path.
 
 #include "edit_model.hpp"
+#include "platform/file_dialog.hpp"
 #include "settings.hpp"
+#include "ui/theme.hpp"
 
 #include <array>
 #include <filesystem>
@@ -29,7 +31,8 @@ public:
   void draw(AppSettings &settings, const std::filesystem::path &settings_file,
             const std::filesystem::path &default_recent_file,
             int monitor_refresh_hz, bool scripted, RunController &controller,
-            FileModel &files);
+            FileModel &files, const FileDialog &file_dialog,
+            const UiFonts &fonts = {});
 
 private:
   void seed_from(const AppSettings &settings);

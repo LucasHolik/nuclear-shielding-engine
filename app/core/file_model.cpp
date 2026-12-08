@@ -589,6 +589,12 @@ bool FileModel::save_as(const std::filesystem::path &path, EditModel &model)
   return true;
 }
 
+void FileModel::clear_recent()
+{
+  recent_.clear();
+  store_recent();
+}
+
 void FileModel::adopt(const std::filesystem::path &path)
 {
   path_ = path;
